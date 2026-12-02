@@ -1,0 +1,11 @@
+{
+    "display_name": "工具调用防截断",
+    "loading_order": 100,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "author": "iulze",
+    "version": "1.0.0",
+    "homePage": "",
+    "auto_update": false
+}

@@ -1,0 +1,5 @@
+.st-test-data/
+.st.log
+.mock.log
+test/*.png
+node_modules/

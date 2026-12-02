@@ -1,0 +1,11 @@
+{
+    "display_name": "悬浮球收纳 (Float Dock)",
+    "loading_order": 999,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "Hark",
+    "version": "1.2.3",
+    "auto_update": false
+}

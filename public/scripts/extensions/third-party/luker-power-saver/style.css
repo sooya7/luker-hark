@@ -1,0 +1,13 @@
+/* 省电：页面静止时，消息正文里的循环动画先停着，点一下屏幕就接着放。卡片界面（iframe）里的由 index.js 处理。 */
+html.lkps-idle #chat .mes_text *,
+html.lkps-idle #chat .mes_text *::before,
+html.lkps-idle #chat .mes_text *::after {
+    animation-play-state: paused !important;
+}
+
+.lkps-stat {
+    display: block;
+    margin-top: 6px;
+    line-height: 1.5;
+    opacity: 0.75;
+}

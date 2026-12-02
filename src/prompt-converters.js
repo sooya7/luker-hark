@@ -1,0 +1,1961 @@
+import crypto from 'node:crypto';
+import { getConfigValue, tryParse } from './util.js';
+import { resolveGeminiModelCapabilities } from '../public/scripts/lib/provider-capabilities.js';
+
+const PROMPT_PLACEHOLDER = getConfigValue('promptPlaceholder', 'Let\'s get started.');
+
+const REASONING_EFFORT = {
+    auto: 'auto',
+    low: 'low',
+    medium: 'medium',
+    high: 'high',
+    min: 'min',
+    max: 'max',
+};
+
+export const PROMPT_PROCESSING_TYPE = {
+    NONE: '',
+    /** @deprecated Use MERGE instead. */
+    CLAUDE: 'claude',
+    MERGE: 'merge',
+    SEMI: 'semi',
+    STRICT: 'strict',
+    SINGLE: 'single',
+};
+
+// 'auto' is intentionally unmapped
+const GEMINI_MEDIA_RESOLUTION = {
+    low: 'media_resolution_low',
+    high: 'media_resolution_high',
+};
+
+const enableThoughtSignatures = !!getConfigValue('gemini.thoughtSignatures', true, 'boolean');
+
+/**
+ * @typedef {object} PromptNames
+ * @property {string} charName Character name
+ * @property {string} userName User name
+ * @property {string[]} groupNames Group member names
+ * @property {function(string): boolean} startsWithGroupName Check if a message starts with a group name
+ */
+
+/**
+ * Extracts the character name, user name, and group member names from the request.
+ *
+ * SHAPE WARNING (for luker-dispatch callers): this helper only reads
+ * `request.body.*`. Chat-completion providers that live under
+ * `src/luker-dispatch/providers/chat-completions/` (COHERE, AI21, MINIMAX,
+ * MISTRALAI, ...) call this as `getPromptNames({ body })` — passing a
+ * bare `{ body }` object instead of the full Express `request`. If a future
+ * change makes this helper depend on any other request field
+ * (e.g. `request.user`, `request.query`, `request.headers`), those
+ * dispatch-side callers will SILENTLY read `undefined` and drop the field
+ * on the floor — no error, no warning, just missing data in the prompt.
+ *
+ * If you extend this helper beyond `body`, either:
+ *   (a) update every `getPromptNames({ body })` call site to pass the fields
+ *       you now need, or
+ *   (b) split the extra logic into a separate helper.
+ *
+ * @param {import('express').Request} request Express request object
+ * @returns {PromptNames} Prompt names
+ */
+export function getPromptNames(request) {
+    return {
+        charName: String(request.body.char_name || ''),
+        userName: String(request.body.user_name || ''),
+        groupNames: Array.isArray(request.body.group_names) ? request.body.group_names.map(String) : [],
+        startsWithGroupName: function (message) {
+            return this.groupNames.some(name => message.startsWith(`${name}: `));
+        },
+    };
+}
+
+/**
+ * Adds an assistant prefix to the last message.
+ * @param {any[]} prompt Prompt messages array
+ * @param {any[]} tools Array of tool definitions
+ * @param {string} property The property to set the prefix on
+ * @returns {any[]} Transformed messages array
+ */
+export function addAssistantPrefix(prompt, tools, property) {
+    if (!prompt.length) {
+        return prompt;
+    }
+    const hasAnyTools = (Array.isArray(tools) && tools.length > 0) || prompt.some(x => x.role === 'tool');
+    if (!hasAnyTools && prompt[prompt.length - 1].role === 'assistant') {
+        prompt[prompt.length - 1][property] = true;
+    }
+    return prompt;
+}
+
+/**
+ * Applies a post-processing step to the generated messages.
+ * @param {object[]} messages Messages to post-process
+ * @param {string} type Prompt conversion type
+ * @param {PromptNames} names Prompt names
+ * @returns
+ */
+export function postProcessPrompt(messages, type, names) {
+    switch (type) {
+        case PROMPT_PROCESSING_TYPE.CLAUDE:
+            return mergeMessages(messages, names, { strict: false, placeholders: false, single: false, tools: false });
+        case PROMPT_PROCESSING_TYPE.MERGE:
+        case 'merge_tools':
+            return mergeMessages(messages, names, { strict: false, placeholders: false, single: false, tools: true });
+        case PROMPT_PROCESSING_TYPE.SEMI:
+        case 'semi_tools':
+            return mergeMessages(messages, names, { strict: true, placeholders: false, single: false, tools: true });
+        case PROMPT_PROCESSING_TYPE.STRICT:
+        case 'strict_tools':
+            return mergeMessages(messages, names, { strict: true, placeholders: true, single: false, tools: true });
+        case PROMPT_PROCESSING_TYPE.SINGLE:
+            return mergeMessages(messages, names, { strict: true, placeholders: false, single: true, tools: false });
+        default:
+            return messages;
+    }
+}
+
+/**
+ * Convert a prompt from the ChatML objects to the format used by Claude.
+ * Mainly deprecated. Only used for counting tokens.
+ * @param {object[]} messages Array of messages
+ * @param {boolean}  addAssistantPostfix Add Assistant postfix.
+ * @param {string}   addAssistantPrefill Add Assistant prefill after the assistant postfix.
+ * @param {boolean}  withSysPromptSupport Indicates if the Claude model supports the system prompt format.
+ * @param {boolean}  useSystemPrompt Indicates if the system prompt format should be used.
+ * @param {boolean}  excludePrefixes Exlude Human/Assistant prefixes.
+ * @param {string}   addSysHumanMsg Add Human message between system prompt and assistant.
+ * @returns {string} Prompt for Claude
+ * @copyright Prompt Conversion script taken from RisuAI by kwaroran (GPLv3).
+ */
+export function convertClaudePrompt(messages, addAssistantPostfix, addAssistantPrefill, withSysPromptSupport, useSystemPrompt, addSysHumanMsg, excludePrefixes) {
+    //Prepare messages for claude.
+    //When 'Exclude Human/Assistant prefixes' checked, setting messages role to the 'system'(last message is exception).
+    if (messages.length > 0) {
+        messages.forEach((m) => {
+            if (!m.content) {
+                m.content = '';
+            }
+            if (m.tool_calls) {
+                m.content += JSON.stringify(m.tool_calls);
+            }
+        });
+        if (excludePrefixes) {
+            messages.slice(0, -1).forEach(message => message.role = 'system');
+        } else {
+            messages[0].role = 'system';
+        }
+        //Add the assistant's message to the end of messages.
+        if (addAssistantPostfix) {
+            messages.push({
+                role: 'assistant',
+                content: addAssistantPrefill || '',
+            });
+        }
+        // Find the index of the first message with an assistant role and check for a "'user' role/Human:" before it.
+        let hasUser = false;
+        const firstAssistantIndex = messages.findIndex((message, i) => {
+            if (i >= 0 && (message.role === 'user' || message.content.includes('\n\nHuman: '))) {
+                hasUser = true;
+            }
+            return message.role === 'assistant' && i > 0;
+        });
+        // When 2.1+ and 'Use system prompt' checked, switches to the system prompt format by setting the first message's role to the 'system'.
+        // Inserts the human's message before the first the assistant one, if there are no such message or prefix found.
+        if (withSysPromptSupport && useSystemPrompt) {
+            messages[0].role = 'system';
+            if (firstAssistantIndex > 0 && addSysHumanMsg && !hasUser) {
+                messages.splice(firstAssistantIndex, 0, {
+                    role: 'user',
+                    content: addSysHumanMsg,
+                });
+            }
+        } else {
+            // Otherwise, use the default message format by setting the first message's role to 'user'(compatible with all claude models including 2.1.)
+            messages[0].role = 'user';
+            // Fix messages order for default message format when(messages > Context Size) by merging two messages with "\n\nHuman: " prefixes into one, before the first Assistant's message.
+            if (firstAssistantIndex > 0 && !excludePrefixes) {
+                messages[firstAssistantIndex - 1].role = firstAssistantIndex - 1 !== 0 && messages[firstAssistantIndex - 1].role === 'user' ? 'FixHumMsg' : messages[firstAssistantIndex - 1].role;
+            }
+        }
+    }
+
+    // Convert messages to the prompt.
+    let requestPrompt = messages.map((v, i) => {
+        // Set prefix according to the role. Also, when "Exclude Human/Assistant prefixes" is checked, names are added via the system prefix.
+        let prefix = {
+            'assistant': '\n\nAssistant: ',
+            'user': '\n\nHuman: ',
+            'system': i === 0 ? '' : v.name === 'example_assistant' ? '\n\nA: ' : v.name === 'example_user' ? '\n\nH: ' : excludePrefixes && v.name ? `\n\n${v.name}: ` : '\n\n',
+            'FixHumMsg': '\n\nFirst message: ',
+        }[v.role] ?? '';
+        // Claude doesn't support message names, so we'll just add them to the message content.
+        return `${prefix}${v.name && v.role !== 'system' ? `${v.name}: ` : ''}${v.content}`;
+    }).join('');
+
+    return requestPrompt;
+}
+
+/**
+ * Convert ChatML objects into working with Anthropic's new Messaging API.
+ * @param {object[]} messages Array of messages
+ * @param {string}   prefillString User determined prefill string
+ * @param {boolean}  useSysPrompt See if we want to use a system prompt
+ * @param {boolean}  useTools See if we want to use tools
+ * @param {PromptNames} names Prompt names
+ * @returns {{messages: object[], systemPrompt: object[]}} Prompt for Anthropic
+ */
+export function convertClaudeMessages(messages, prefillString, useSysPrompt, useTools, names) {
+    let systemPrompt = [];
+    if (useSysPrompt) {
+        // Collect all the system messages up until the first instance of a non-system message, and then remove them from the messages array.
+        let i;
+        for (i = 0; i < messages.length; i++) {
+            if (messages[i].role !== 'system') {
+                break;
+            }
+            // Append example names if not already done by the frontend (e.g. for group chats).
+            if (names.userName && messages[i].name === 'example_user') {
+                if (!messages[i].content.startsWith(`${names.userName}: `)) {
+                    messages[i].content = `${names.userName}: ${messages[i].content}`;
+                }
+            }
+            if (names.charName && messages[i].name === 'example_assistant') {
+                if (!messages[i].content.startsWith(`${names.charName}: `) && !names.startsWithGroupName(messages[i].content)) {
+                    messages[i].content = `${names.charName}: ${messages[i].content}`;
+                }
+            }
+            systemPrompt.push({ type: 'text', text: messages[i].content });
+        }
+
+        messages.splice(0, i);
+
+        // Check if the first message in the array is of type user, if not, interject with humanMsgFix or a blank message.
+        // Also prevents erroring out if the messages array is empty.
+        if (messages.length === 0) {
+            messages.unshift({
+                role: 'user',
+                content: PROMPT_PLACEHOLDER,
+            });
+        }
+    }
+
+    // Now replace all further messages that have the role 'system' with the role 'user'. (or all if we're not using one)
+    const parse = (str) => typeof str === 'string' ? JSON.parse(str) : str;
+
+    // Extract and sanitize thinking / redacted_thinking blocks that must be echoed
+    // verbatim before tool_use blocks. Anthropic will 400 if the signature is missing
+    // or blocks are reordered when Extended Thinking + tool_use is in effect.
+    const extractReasoningBlocks = (raw) => {
+        if (!Array.isArray(raw)) return [];
+        const out = [];
+        for (const block of raw) {
+            if (!block || typeof block !== 'object') continue;
+            if (block.type === 'thinking') {
+                const preserved = { type: 'thinking', thinking: String(block.thinking || '') };
+                if (typeof block.signature === 'string' && block.signature.length > 0) {
+                    preserved.signature = block.signature;
+                }
+                out.push(preserved);
+            } else if (block.type === 'redacted_thinking' && typeof block.data === 'string' && block.data.length > 0) {
+                out.push({ type: 'redacted_thinking', data: block.data });
+            }
+        }
+        return out;
+    };
+
+    const canReplayNativeContentBlocks = (message) => {
+        if (message.role !== 'assistant' || !Array.isArray(message.native_content_blocks) || message.native_content_blocks.length === 0) {
+            return false;
+        }
+        if (message.name || Array.isArray(message.content)) {
+            return false;
+        }
+        const blocks = message.native_content_blocks.filter(block => block && typeof block === 'object');
+        if (blocks.length === 0) {
+            return false;
+        }
+        const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+        const nativeToolBlocks = blocks.filter(block => block.type === 'tool_use');
+        if (nativeToolBlocks.length !== toolCalls.length) {
+            return false;
+        }
+        if (toolCalls.length > 0) {
+            const nativeToolIds = new Set(
+                nativeToolBlocks
+                    .filter(block => typeof block.id === 'string' && block.id.length > 0)
+                    .map(block => block.id),
+            );
+            for (const tc of toolCalls) {
+                if (!tc?.id || !nativeToolIds.has(tc.id)) {
+                    return false;
+                }
+            }
+        }
+        if (typeof message.content === 'string') {
+            const expectedText = message.content.replace(/\r/g, '').trim();
+            const nativeText = blocks
+                .filter(block => block.type === 'text' && typeof block.text === 'string')
+                .map(block => block.text)
+                .join('')
+                .replace(/\r/g, '')
+                .trim();
+            if (expectedText !== nativeText) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    messages.forEach((message) => {
+        if (canReplayNativeContentBlocks(message)) {
+            // Replay exact ordered native Anthropic blocks verbatim (preserving
+            // interleaved thinking/text/citations/tool_use/server_tool_use/
+            // web_search_tool_result positions for prefix-bound signatures and
+            // pause_turn continuation).
+            message.content = message.native_content_blocks
+                .filter(block => block && typeof block === 'object')
+                .map(block => structuredClone(block));
+            delete message.name;
+            delete message.tool_calls;
+            delete message.tool_call_id;
+            delete message.reasoning_blocks;
+            delete message.reasoning;
+            delete message.signature;
+            delete message.reasoning_details;
+            delete message.native_content_blocks;
+            delete message.native_parts;
+            delete message.responses_output_items;
+            return;
+        }
+
+        const reasoningBlocks = message.role === 'assistant'
+            ? extractReasoningBlocks(message.reasoning_blocks)
+            : [];
+
+        if (message.role === 'assistant' && Array.isArray(message.tool_calls) && message.tool_calls.length > 0) {
+            const prefixBlocks = [];
+            if (typeof message.content === 'string' && message.content.trim().length > 0) {
+                prefixBlocks.push({ type: 'text', text: message.name ? `${message.name}: ${message.content}` : message.content });
+            } else if (Array.isArray(message.content)) {
+                for (const block of message.content) {
+                    if (block && typeof block === 'object') {
+                        prefixBlocks.push(block);
+                    }
+                }
+            }
+            const toolUseBlocks = message.tool_calls.map((tc) => ({
+                type: 'tool_use',
+                id: tc.id,
+                name: tc.function.name,
+                input: parse(tc.function.arguments),
+            }));
+            message.content = [...prefixBlocks, ...toolUseBlocks];
+        }
+
+        if (message.role === 'tool') {
+            message.role = 'user';
+            message.content = [{
+                type: 'tool_result',
+                tool_use_id: message.tool_call_id,
+                content: message.content,
+            }];
+        }
+
+        if (message.role === 'system') {
+            if (names.userName && message.name === 'example_user') {
+                if (!message.content.startsWith(`${names.userName}: `)) {
+                    message.content = `${names.userName}: ${message.content}`;
+                }
+            }
+            if (names.charName && message.name === 'example_assistant') {
+                if (!message.content.startsWith(`${names.charName}: `) && !names.startsWithGroupName(message.content)) {
+                    message.content = `${names.charName}: ${message.content}`;
+                }
+            }
+            message.role = 'user';
+
+            // Delete name here so it doesn't get added later
+            delete message.name;
+        }
+
+        // Convert everything to an array of it would be easier to work with
+        if (typeof message.content === 'string') {
+            // Take care of name properties since claude messages don't support them
+            if (message.name) {
+                message.content = `${message.name}: ${message.content}`;
+            }
+
+            message.content = [{ type: 'text', text: message.content }];
+        } else if (Array.isArray(message.content)) {
+            message.content = message.content.map((content) => {
+                if (content.type === 'image_url') {
+                    const imageEntry = content?.image_url;
+                    const imageData = imageEntry?.url;
+                    const mimeType = imageData?.split(';')?.[0].split(':')?.[1];
+                    const base64Data = imageData?.split(',')?.[1];
+
+                    return {
+                        type: 'image',
+                        source: {
+                            type: 'base64',
+                            media_type: mimeType,
+                            data: base64Data,
+                        },
+                    };
+                }
+
+                if (content.type === 'text') {
+                    if (message.name) {
+                        content.text = `${message.name}: ${content.text}`;
+                    }
+
+                    return { type: 'text', text: content.text };
+                }
+
+                return content;
+            });
+        }
+
+        // Prepend reasoning blocks so thinking / redacted_thinking precede tool_use
+        // per Anthropic Extended Thinking contract.
+        if (reasoningBlocks.length > 0 && Array.isArray(message.content)) {
+            message.content = [...reasoningBlocks, ...message.content];
+        }
+
+        // Remove offending properties. Root-level `reasoning`, `signature`, and
+        // `reasoning_details` are OAI/OpenRouter/Gemini-shaped sidecars that
+        // /v1/messages rejects as extra inputs; thinking state already travelled
+        // into the content array via the extracted `reasoning_blocks` above.
+        delete message.name;
+        delete message.tool_calls;
+        delete message.tool_call_id;
+        delete message.reasoning_blocks;
+        delete message.reasoning;
+        delete message.signature;
+        delete message.reasoning_details;
+        delete message.native_content_blocks;
+        delete message.native_parts;
+        delete message.responses_output_items;
+    });
+
+    // Images in assistant messages should be moved to the next user message
+    for (let i = 0; i < messages.length; i++) {
+        if (messages[i].role === 'assistant' && messages[i].content.some(c => c.type === 'image')) {
+            // Find the next user message
+            let j = i + 1;
+            while (j < messages.length && messages[j].role !== 'user') {
+                j++;
+            }
+
+            // Move the images
+            if (j >= messages.length) {
+                // If there is no user message after the assistant message, add a new one
+                messages.splice(i + 1, 0, { role: 'user', content: [] });
+            }
+
+            messages[j].content.push(...messages[i].content.filter(c => c.type === 'image'));
+            messages[i].content = messages[i].content.filter(c => c.type !== 'image');
+        }
+    }
+
+    // Shouldn't be conditional anymore, messages api expects the last role to be user unless we're explicitly prefilling
+    if (prefillString) {
+        messages.push({
+            role: 'assistant',
+            // Dangling whitespace are not allowed for prefilling
+            content: [{ type: 'text', text: prefillString.trimEnd() }],
+        });
+    }
+
+    // Since the messaging endpoint only supports user assistant roles in turns, we have to merge messages with the same role if they follow eachother
+    // Also handle multi-modality, holy slop.
+    let mergedMessages = [];
+    messages.forEach((message) => {
+        if (mergedMessages.length > 0 && mergedMessages[mergedMessages.length - 1].role === message.role) {
+            mergedMessages[mergedMessages.length - 1].content.push(...message.content);
+        } else {
+            mergedMessages.push(message);
+        }
+    });
+
+    if (!useTools) {
+        mergedMessages.forEach((message) => {
+            message.content.forEach((content) => {
+                if (content.type === 'tool_use') {
+                    content.type = 'text';
+                    content.text = JSON.stringify(content.input);
+                    delete content.id;
+                    delete content.name;
+                    delete content.input;
+                }
+                if (content.type === 'tool_result') {
+                    content.type = 'text';
+                    content.text = content.content;
+                    delete content.tool_use_id;
+                    delete content.content;
+                }
+            });
+        });
+    }
+
+    // Anthropic rejects text blocks that are empty or whitespace-only. Drop
+    // such blocks, then drop any message left with zero content blocks, then
+    // re-merge adjacent same-role survivors that became neighbours.
+    const compactedMessages = [];
+    for (const message of mergedMessages) {
+        const keptContent = message.content.filter((content) => {
+            if (content.type !== 'text') return true;
+            return typeof content.text === 'string' && content.text.trim() !== '';
+        });
+        if (keptContent.length === 0) continue;
+        const last = compactedMessages[compactedMessages.length - 1];
+        if (last && last.role === message.role) {
+            last.content.push(...keptContent);
+        } else {
+            // Claude input messages accept only role and content. Chat history may
+            // carry provider-specific metadata such as reasoning, which the
+            // Messages API rejects even when the content itself is valid.
+            compactedMessages.push({ role: message.role, content: keptContent });
+        }
+    }
+
+    if (compactedMessages.length === 0) {
+        compactedMessages.push({
+            role: 'user',
+            content: [{ type: 'text', text: PROMPT_PLACEHOLDER }],
+        });
+    }
+
+    return { messages: compactedMessages, systemPrompt: systemPrompt };
+}
+
+/**
+ * Strip provider-specific internal replay envelopes that non-owning chat
+ * completion endpoints reject as unknown message keys.
+ * @param {any} messages
+ * @returns {any}
+ */
+export function stripNonChatReplayFields(messages) {
+    if (!Array.isArray(messages)) return messages;
+    return messages.map((msg) => {
+        if (!msg || typeof msg !== 'object') return msg;
+        if (!('native_parts' in msg) && !('native_content_blocks' in msg)
+            && !('responses_output_items' in msg) && !('reasoning_blocks' in msg)) {
+            return msg;
+        }
+        const clone = { ...msg };
+        delete clone.native_parts;
+        delete clone.native_content_blocks;
+        delete clone.responses_output_items;
+        delete clone.reasoning_blocks;
+        return clone;
+    });
+}
+
+/**
+ * Convert a prompt from the ChatML objects to the format used by Cohere.
+ * @param {object[]} messages Array of messages
+ * @param {PromptNames} names Prompt names
+ * @returns {{chatHistory: object[]}} Prompt for Cohere
+ */
+export function convertCohereMessages(messages, names) {
+    messages = stripNonChatReplayFields(messages);
+    if (messages.length === 0) {
+        messages.unshift({
+            role: 'user',
+            content: PROMPT_PLACEHOLDER,
+        });
+    }
+
+    messages.forEach((msg, index) => {
+        // Tool calls require an assistent primer
+        if (Array.isArray(msg.tool_calls)) {
+            if (index > 0 && messages[index - 1].role === 'assistant') {
+                msg.content = messages[index - 1].content;
+                messages.splice(index - 1, 1);
+            } else {
+                msg.content = `I'm going to call a tool for that: ${msg.tool_calls.map(tc => tc?.function?.name).join(', ')}`;
+            }
+        }
+        // No names support (who would've thought)
+        if (msg.name) {
+            if (msg.role == 'system' && msg.name == 'example_assistant') {
+                if (names.charName && !msg.content.startsWith(`${names.charName}: `) && !names.startsWithGroupName(msg.content)) {
+                    msg.content = `${names.charName}: ${msg.content}`;
+                }
+            }
+            if (msg.role == 'system' && msg.name == 'example_user') {
+                if (names.userName && !msg.content.startsWith(`${names.userName}: `)) {
+                    msg.content = `${names.userName}: ${msg.content}`;
+                }
+            }
+            if (msg.role !== 'system' && !msg.content.startsWith(`${msg.name}: `)) {
+                msg.content = `${msg.name}: ${msg.content}`;
+            }
+            delete msg.name;
+        }
+    });
+
+    return { chatHistory: messages };
+}
+
+/**
+ * Convert a prompt from the ChatML objects to the format used by Google MakerSuite models.
+ * @param {object[]} messages Array of messages
+ * @param {string} model Model name
+ * @param {boolean} useSysPrompt Use system prompt
+ * @param {PromptNames} names Prompt names
+ * @returns {{contents: *[], system_instruction: {parts: {text: string}[]}}} Prompt for Google MakerSuite models
+ */
+export function convertGooglePrompt(messages, model, useSysPrompt, names) {
+    const sysPrompt = [];
+
+    if (useSysPrompt) {
+        while (messages.length > 1 && messages[0].role === 'system') {
+            // Append example names if not already done by the frontend (e.g. for group chats).
+            if (names.userName && messages[0].name === 'example_user') {
+                if (!messages[0].content.startsWith(`${names.userName}: `)) {
+                    messages[0].content = `${names.userName}: ${messages[0].content}`;
+                }
+            }
+            if (names.charName && messages[0].name === 'example_assistant') {
+                if (!messages[0].content.startsWith(`${names.charName}: `) && !names.startsWithGroupName(messages[0].content)) {
+                    messages[0].content = `${names.charName}: ${messages[0].content}`;
+                }
+            }
+            sysPrompt.push(messages[0].content);
+            messages.shift();
+        }
+    }
+
+    const system_instruction = { parts: sysPrompt.map(text => ({ text })) };
+    const toolNameMap = {};
+    const genuineToolCallIds = new Set();
+
+    const geminiCaps = resolveGeminiModelCapabilities(model);
+    const noPrefillModel = geminiCaps.noPrefill;
+
+    const contents = [];
+    messages.forEach((message, index) => {
+        // fix the roles
+        if (message.role === 'system' || message.role === 'tool') {
+            message.role = 'user';
+        } else if (message.role === 'assistant') {
+            // A trailing model turn is a prefill, which is rejected by the newest models
+            message.role = noPrefillModel && index === messages.length - 1 ? 'user' : 'model';
+        }
+
+        // When exact native Gemini Parts were captured for this model turn, replay them
+        // verbatim in original order so per-Part thoughtSignature, interleaved text,
+        // functionCall ids, and inlineData remain intact.
+        const canReplayNativeParts = (() => {
+            if (message.role !== 'model' || !Array.isArray(message.native_parts) || message.native_parts.length === 0) {
+                return false;
+            }
+            if (message.name) {
+                return false;
+            }
+            const parts = message.native_parts.filter(part => part && typeof part === 'object');
+            if (parts.length === 0) {
+                return false;
+            }
+            const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+            const nativeCalls = parts
+                .map(part => part.functionCall ?? part.function_call)
+                .filter(fc => fc && typeof fc === 'object' && fc.name);
+            if (nativeCalls.length !== toolCalls.length) {
+                return false;
+            }
+            if (toolCalls.length > 0) {
+                const nativeCallIds = new Set(
+                    nativeCalls
+                        .map(fc => (typeof fc.id === 'string' && fc.id.length > 0 ? fc.id : null))
+                        .filter(Boolean),
+                );
+                const nativeNameCounts = new Map();
+                for (const fc of nativeCalls) {
+                    const name = String(fc.name);
+                    nativeNameCounts.set(name, (nativeNameCounts.get(name) || 0) + 1);
+                }
+                for (const tc of toolCalls) {
+                    const tcId = typeof tc?.id === 'string' ? tc.id : '';
+                    const tcName = String(tc?.function?.name || '');
+                    if (nativeCallIds.size > 0 && tcId && !tcId.startsWith('gemini_call_') && !nativeCallIds.has(tcId)) {
+                        return false;
+                    }
+                    if (tcName) {
+                        const remaining = nativeNameCounts.get(tcName) || 0;
+                        if (remaining <= 0) {
+                            return false;
+                        }
+                        nativeNameCounts.set(tcName, remaining - 1);
+                    }
+                }
+            }
+            const nativeText = parts
+                .filter(part => !part.thought && typeof part.text === 'string')
+                .map(part => part.text)
+                .join('')
+                .replace(/\r/g, '')
+                .trim();
+            const normalizeImageMime = (mime) => {
+                const lower = String(mime || '').toLowerCase();
+                return lower === 'image/jpg' ? 'image/jpeg' : lower;
+            };
+            const nativeInlineImages = parts
+                .filter(part => !part.thought && (part.inlineData || part.inline_data))
+                .map(part => {
+                    const inline = part.inlineData ?? part.inline_data;
+                    return {
+                        mimeType: normalizeImageMime(inline?.mimeType ?? inline?.mime_type),
+                        data: String(inline?.data ?? ''),
+                    };
+                })
+                .filter(img => img.mimeType && img.data);
+
+            if (Array.isArray(message.content)) {
+                const contentTexts = [];
+                const contentImages = [];
+                for (const item of message.content) {
+                    if (!item || typeof item !== 'object') {
+                        return false;
+                    }
+                    if (item.type === 'text' && typeof item.text === 'string') {
+                        contentTexts.push(item.text);
+                    } else if (item.type === 'image_url' && typeof item.image_url?.url === 'string') {
+                        const match = /^data:([^;]+);base64,(.*)$/s.exec(item.image_url.url);
+                        if (!match) {
+                            return false;
+                        }
+                        contentImages.push({ mimeType: normalizeImageMime(match[1]), data: match[2] });
+                    } else {
+                        return false;
+                    }
+                }
+                const expectedText = contentTexts.join('').replace(/\r/g, '').trim();
+                if (expectedText !== nativeText) {
+                    return false;
+                }
+                if (contentImages.length !== nativeInlineImages.length) {
+                    return false;
+                }
+                for (let imgIdx = 0; imgIdx < contentImages.length; imgIdx++) {
+                    if (contentImages[imgIdx].mimeType !== nativeInlineImages[imgIdx].mimeType
+                        || contentImages[imgIdx].data !== nativeInlineImages[imgIdx].data) {
+                        return false;
+                    }
+                }
+            } else {
+                if (nativeInlineImages.length > 0) {
+                    return false;
+                }
+                if (typeof message.content === 'string') {
+                    const expectedText = message.content.replace(/\r/g, '').trim();
+                    if (expectedText !== nativeText) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        })();
+
+        if (canReplayNativeParts) {
+            const nativeParts = message.native_parts
+                .filter(part => part && typeof part === 'object')
+                .map(part => structuredClone(part));
+            const fallbackToolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+            let nativeCallIdx = 0;
+            for (const part of nativeParts) {
+                const fc = part.functionCall ?? part.function_call;
+                if (fc?.name) {
+                    const fallbackId = fallbackToolCalls[nativeCallIdx]?.id || `gemini_call_${nativeCallIdx + 1}`;
+                    nativeCallIdx += 1;
+                    if (typeof fc.id === 'string' && fc.id.length > 0) {
+                        toolNameMap[fc.id] = fc.name;
+                        genuineToolCallIds.add(fc.id);
+                    }
+                    if (fallbackId) {
+                        // Overwrite in chronological order so multi-turn fallback IDs
+                        // (`gemini_call_1`) resolve to the most recent model turn.
+                        toolNameMap[fallbackId] = fc.name;
+                        if (!(typeof fc.id === 'string' && fc.id.length > 0)) {
+                            genuineToolCallIds.delete(fallbackId);
+                        }
+                    }
+                }
+            }
+            for (const tc of fallbackToolCalls) {
+                if (tc?.id && tc?.function?.name && !Object.hasOwn(toolNameMap, tc.id)) {
+                    toolNameMap[tc.id] = tc.function.name;
+                }
+            }
+            if (nativeParts.length > 0) {
+                contents.push({
+                    role: message.role,
+                    parts: nativeParts,
+                });
+                return;
+            }
+        }
+        delete message.native_parts;
+        delete message.native_content_blocks;
+        delete message.responses_output_items;
+
+        // Convert the content to an array of parts
+        if (!Array.isArray(message.content)) {
+            const hasToolCalls = Array.isArray(message.tool_calls) && message.tool_calls.length > 0;
+            const hasToolCallId = typeof message.tool_call_id === 'string' && message.tool_call_id.length > 0;
+
+            if (hasToolCalls) {
+                const textStr = String(message.content ?? '');
+                const combined = [];
+                if (textStr.length > 0) {
+                    combined.push({ type: 'text', text: textStr });
+                }
+                combined.push({ type: 'tool_calls', tool_calls: message.tool_calls });
+                message.content = combined;
+            } else if (hasToolCallId) {
+                message.content = [{ type: 'tool_call_id', tool_call_id: message.tool_call_id, content: String(message.content ?? '') }];
+            } else {
+                message.content = [{ type: 'text', text: String(message.content ?? '') }];
+            }
+        } else if (Array.isArray(message.tool_calls) && message.tool_calls.length > 0) {
+            message.content = [...message.content, { type: 'tool_calls', tool_calls: message.tool_calls }];
+        }
+
+        // similar story as claude
+        if (message.name) {
+            message.content.forEach((part) => {
+                if (part.type !== 'text') {
+                    return;
+                }
+                if (message.name === 'example_user') {
+                    if (names.userName && !part.text.startsWith(`${names.userName}: `)) {
+                        part.text = `${names.userName}: ${part.text}`;
+                    }
+                } else if (message.name === 'example_assistant') {
+                    if (names.charName && !part.text.startsWith(`${names.charName}: `) && !names.startsWithGroupName(part.text)) {
+                        part.text = `${names.charName}: ${part.text}`;
+                    }
+                } else {
+                    if (!part.text.startsWith(`${message.name}: `)) {
+                        part.text = `${message.name}: ${part.text}`;
+                    }
+                }
+            });
+
+            delete message.name;
+        }
+
+        //create the prompt parts
+        const parts = [];
+        message.content.forEach((part) => {
+            const addDataUrlPart = (/** @type {string} */ url, /** @type {string} */ defaultMimeType, /** @type {string?} */ detail = null) => {
+                if (url && url.startsWith('data:')) {
+                    const [header, base64Data] = url.split(',');
+                    const mimeType = header.match(/data:([^;]+)/)?.[1] || defaultMimeType;
+                    const mediaResolution = GEMINI_MEDIA_RESOLUTION[detail] || null;
+
+                    const part = {
+                        inlineData: {
+                            mimeType: mimeType,
+                            data: base64Data,
+                        },
+                    };
+
+                    // https://ai.google.dev/gemini-api/docs/gemini-3#media_resolution
+                    if (geminiCaps.supportsMediaResolution && mediaResolution) {
+                        part.mediaResolution = {
+                            level: mediaResolution,
+                        };
+                    }
+
+                    parts.push(part);
+                }
+            };
+
+            if (part.type === 'text') {
+                parts.push({ text: part.text });
+            } else if (part.type === 'tool_call_id') {
+                const name = toolNameMap[part.tool_call_id] ?? 'unknown';
+                const hasGenuineId = Boolean(part.tool_call_id && genuineToolCallIds.has(part.tool_call_id));
+                parts.push({
+                    functionResponse: {
+                        name: name,
+                        response: { name: name, content: part.content },
+                        ...(hasGenuineId ? { id: part.tool_call_id } : {}),
+                    },
+                });
+            } else if (part.type === 'tool_calls') {
+                part.tool_calls.forEach((toolCall) => {
+                    const rawId = typeof toolCall.id === 'string' ? toolCall.id : '';
+                    const isSyntheticFallback = /^gemini_call_\d+$/.test(rawId);
+                    const wireId = rawId && !isSyntheticFallback ? rawId : '';
+                    parts.push({
+                        functionCall: {
+                            name: toolCall.function.name,
+                            args: tryParse(toolCall.function.arguments) ?? toolCall.function.arguments,
+                            ...(wireId ? { id: wireId } : {}),
+                        },
+                        ...(toolCall.signature ? { thoughtSignature: toolCall.signature } : {}),
+                    });
+
+                    if (rawId) {
+                        toolNameMap[rawId] = toolCall.function.name;
+                        if (wireId) {
+                            genuineToolCallIds.add(wireId);
+                        } else {
+                            genuineToolCallIds.delete(rawId);
+                        }
+                    }
+                });
+            } else if (part.type === 'image_url') {
+                const imageUrl = part.image_url?.url;
+                const detail = part.image_url?.detail;
+                addDataUrlPart(imageUrl, 'image/png', detail);
+            } else if (part.type === 'video_url') {
+                const videoUrl = part.video_url?.url;
+                const detail = part.video_url?.detail;
+                addDataUrlPart(videoUrl, 'video/mp4', detail);
+            } else if (part.type === 'audio_url') {
+                const audioUrl = part.audio_url?.url;
+                addDataUrlPart(audioUrl, 'audio/mpeg');
+            }
+        });
+
+        // https://ai.google.dev/gemini-api/docs/gemini-3#migrating_from_other_models
+        // Inject stored thought signatures, or fall back to bypass magic for Gemini 3/4
+        if (geminiCaps.supportsThoughtSignature) {
+            const skipSignatureMagic = 'skip_thought_signature_validator';
+            const textSignature = message.signature;
+
+            parts.forEach((part) => {
+                if (part.thoughtSignature) {
+                    return;
+                }
+                if (enableThoughtSignatures && textSignature && typeof part.text === 'string') {
+                    part.thoughtSignature = textSignature;
+                } else if (geminiCaps.requiresToolThoughtSignature) {
+                    // Gemini 3/4: Fall back to bypass magic for function calls (mandatory) and images
+                    if (part.functionCall && !part.thoughtSignature) {
+                        part.thoughtSignature = skipSignatureMagic;
+                    }
+                    if (geminiCaps.requiresImageThoughtSignature && message.role === 'model') {
+                        if (typeof part.text === 'string' || part.inlineData) {
+                            part.thoughtSignature = skipSignatureMagic;
+                        }
+                    }
+                }
+                // Gemini 2.5 without stored signatures: signatures are optional, no bypass needed
+            });
+        }
+
+        // One input message = one output content entry, with ONE exception:
+        // consecutive tool-response messages are grouped below. General
+        // same-role squashing is deliberately NOT done here — the Google API
+        // does not require alternating roles (see the Content type reference:
+        // https://ai.google.dev/api/caching -- `role` is described only as
+        // "Must be either 'user' or 'model'", with no sequence constraint),
+        // and hard-coding it would override the user's
+        // `custom_prompt_post_processing` choice for Google users only (the
+        // historical behavior introduced by upstream ST PR #1973,
+        // 2024-03-27, motivated by an unverified "gemini-1.5-pro was
+        // incoherent without merging" claim). Users who want same-role
+        // squashing can pick "Merge consecutive roles" (MERGE) in Settings;
+        // the generic postProcessPrompt runs in the handler preamble
+        // (src/endpoints/backends/chat-completions.js:1162-1170) before this
+        // converter, so their choice is honored.
+        //
+        // Tool responses are the exception because the API requires it, not
+        // as a style preference: every functionCall part in a model turn must
+        // be answered by functionResponse parts in the SAME following turn. A
+        // caller replaying N tool results as N separate role:'tool' messages
+        // (the OpenAI shape) would otherwise emit N user contents each holding
+        // one functionResponse, and Gemini rejects that with "number of
+        // function response parts is not equal to the number of function call
+        // parts of the function call turn". Group them.
+        const isToolResponse = parts.some(part => part.functionResponse);
+        const previous = contents[contents.length - 1];
+        if (isToolResponse && previous && previous.role === message.role
+            && Array.isArray(previous.parts) && previous.parts.some(part => part.functionResponse)) {
+            previous.parts.push(...parts);
+        } else {
+            contents.push({
+                role: message.role,
+                parts: parts,
+            });
+        }
+    });
+
+    return { contents: contents, system_instruction: system_instruction };
+}
+
+/**
+ * Convert AI21 prompt. Classic: system message squash, user/assistant message merge.
+ * @param {object[]} messages Array of messages
+ * @param {PromptNames} names Prompt names
+ * @returns {object[]} Prompt for AI21
+ */
+export function convertAI21Messages(messages, names) {
+    if (!Array.isArray(messages)) {
+        return [];
+    }
+    messages = stripNonChatReplayFields(messages);
+
+    // Collect all the system messages up until the first instance of a non-system message, and then remove them from the messages array.
+    let i = 0, systemPrompt = '';
+
+    for (i = 0; i < messages.length; i++) {
+        if (messages[i].role !== 'system') {
+            break;
+        }
+        // Append example names if not already done by the frontend (e.g. for group chats).
+        if (names.userName && messages[i].name === 'example_user') {
+            if (!messages[i].content.startsWith(`${names.userName}: `)) {
+                messages[i].content = `${names.userName}: ${messages[i].content}`;
+            }
+        }
+        if (names.charName && messages[i].name === 'example_assistant') {
+            if (!messages[i].content.startsWith(`${names.charName}: `) && !names.startsWithGroupName(messages[i].content)) {
+                messages[i].content = `${names.charName}: ${messages[i].content}`;
+            }
+        }
+        systemPrompt += `${messages[i].content}\n\n`;
+    }
+
+    messages.splice(0, i);
+
+    // Prevent erroring out if the messages array is empty.
+    if (messages.length === 0) {
+        messages.unshift({
+            role: 'user',
+            content: PROMPT_PLACEHOLDER,
+        });
+    }
+
+    if (systemPrompt) {
+        messages.unshift({
+            role: 'system',
+            content: systemPrompt.trim(),
+        });
+    }
+
+    // Doesn't support completion names, so prepend if not already done by the frontend (e.g. for group chats).
+    messages.forEach(msg => {
+        if ('name' in msg) {
+            if (msg.role !== 'system' && !msg.content.startsWith(`${msg.name}: `)) {
+                msg.content = `${msg.name}: ${msg.content}`;
+            }
+            delete msg.name;
+        }
+    });
+
+    // Since the messaging endpoint only supports alternating turns, we have to merge messages with the same role if they follow each other
+    let mergedMessages = [];
+    messages.forEach((message) => {
+        if (mergedMessages.length > 0 && mergedMessages[mergedMessages.length - 1].role === message.role) {
+            mergedMessages[mergedMessages.length - 1].content += '\n\n' + message.content;
+        } else {
+            mergedMessages.push(message);
+        }
+    });
+
+    return mergedMessages;
+}
+
+/**
+ * Convert a prompt from the ChatML objects to the format used by MistralAI.
+ * @param {object[]} messages Array of messages
+ * @param {PromptNames} names Prompt names
+ * @returns {object[]} Prompt for MistralAI
+ */
+export function convertMistralMessages(messages, names) {
+    if (!Array.isArray(messages)) {
+        return [];
+    }
+    messages = stripNonChatReplayFields(messages);
+
+    // Make the last assistant message a prefill
+    const prefixEnabled = getConfigValue('mistral.enablePrefix', false, 'boolean');
+    const lastMsg = messages[messages.length - 1];
+    if (prefixEnabled && messages.length > 0 && lastMsg?.role === 'assistant') {
+        lastMsg.prefix = true;
+    }
+
+    const sanitizeToolId = (id) => crypto.createHash('sha512').update(id).digest('hex').slice(0, 9);
+
+    // Doesn't support completion names, so prepend if not already done by the frontend (e.g. for group chats).
+    messages.forEach(msg => {
+        if ('tool_calls' in msg && Array.isArray(msg.tool_calls)) {
+            msg.tool_calls.forEach(tool => {
+                tool.id = sanitizeToolId(tool.id);
+            });
+        }
+        if ('tool_call_id' in msg && msg.role === 'tool') {
+            msg.tool_call_id = sanitizeToolId(msg.tool_call_id);
+        }
+        if (msg.role === 'system' && msg.name === 'example_assistant') {
+            if (names.charName && !msg.content.startsWith(`${names.charName}: `) && !names.startsWithGroupName(msg.content)) {
+                msg.content = `${names.charName}: ${msg.content}`;
+            }
+            delete msg.name;
+        }
+
+        if (msg.role === 'system' && msg.name === 'example_user') {
+            if (names.userName && !msg.content.startsWith(`${names.userName}: `)) {
+                msg.content = `${names.userName}: ${msg.content}`;
+            }
+            delete msg.name;
+        }
+
+        if (msg.name && msg.role !== 'system' && !msg.content.startsWith(`${msg.name}: `)) {
+            msg.content = `${msg.name}: ${msg.content}`;
+            delete msg.name;
+        }
+    });
+
+    // If user role message immediately follows a tool message, append it to the last user message
+    const fixToolMessages = () => {
+        let rerun = true;
+        while (rerun) {
+            rerun = false;
+            messages.forEach((message, i) => {
+                if (i === messages.length - 1) {
+                    return;
+                }
+                if (message.role === 'tool' && messages[i + 1].role === 'user') {
+                    const lastUserMessage = messages.slice(0, i).findLastIndex(m => m.role === 'user' && m.content);
+                    if (lastUserMessage !== -1) {
+                        messages[lastUserMessage].content += '\n\n' + messages[i + 1].content;
+                        messages.splice(i + 1, 1);
+                        rerun = true;
+                    }
+                }
+            });
+        }
+    };
+    fixToolMessages();
+
+    // If system role message immediately follows an assistant message, change its role to user
+    for (let i = 0; i < messages.length - 1; i++) {
+        if (messages[i].role === 'assistant' && messages[i + 1].role === 'system') {
+            messages[i + 1].role = 'user';
+        }
+    }
+
+    return messages;
+}
+
+/**
+ * Convert a prompt from the messages objects to the format used by xAI.
+ * @param {object[]} messages Array of messages
+ * @param {PromptNames} names Prompt names
+ * @returns {object[]} Prompt for xAI
+ */
+export function convertXAIMessages(messages, names) {
+    if (!Array.isArray(messages)) {
+        return [];
+    }
+
+    messages.forEach(msg => {
+        if (!msg.name || msg.role === 'user') {
+            return;
+        }
+
+        const needsCharNamePrefix = [
+            { role: 'assistant', condition: names.charName && !msg.content.startsWith(`${names.charName}: `) && !names.startsWithGroupName(msg.content) },
+            { role: 'system', name: 'example_assistant', condition: names.charName && !msg.content.startsWith(`${names.charName}: `) && !names.startsWithGroupName(msg.content) },
+            { role: 'system', name: 'example_user', condition: names.userName && !msg.content.startsWith(`${names.userName}: `) },
+        ];
+
+        const matchingRule = needsCharNamePrefix.find(rule =>
+            msg.role === rule.role && (!rule.name || msg.name === rule.name) && rule.condition,
+        );
+
+        if (matchingRule) {
+            const prefix = msg.role === 'system' && msg.name === 'example_user' ? names.userName : names.charName;
+            msg.content = `${prefix}: ${msg.content}`;
+        }
+
+        delete msg.name;
+    });
+
+    return messages;
+}
+
+/**
+ * Merge messages with the same consecutive role, removing names if they exist.
+ * @param {any[]} messages Messages to merge
+ * @param {PromptNames} names Prompt names
+ * @param {object} options Options for merging
+ * @param {boolean} [options.strict] Enable strict mode: only allow one system message at the start, force user first message
+ * @param {boolean} [options.placeholders] Add user placeholders to the messages in strict mode
+ * @param {boolean} [options.single] Force every role to be user, merging all messages into one
+ * @param {boolean} [options.tools] Allow tool calls in the prompt. If false, tool call messages are removed.
+ * @returns {any[]} Merged messages
+ */
+export function mergeMessages(messages, names, { strict = false, placeholders = false, single = false, tools = false } = {}) {
+    let mergedMessages = [];
+
+    /** @type {Map<string,object>} */
+    const contentTokens = new Map();
+
+    // Remove names from the messages
+    messages.forEach((message) => {
+        if (!message.content) {
+            message.content = '';
+        }
+        // Flatten contents and replace image URLs with random tokens
+        if (Array.isArray(message.content)) {
+            const text = message.content.map((content) => {
+                if (content.type === 'text') {
+                    return content.text;
+                }
+                // Could be extended with other non-text types
+                if (['image_url', 'video_url', 'audio_url'].includes(content.type)) {
+                    const token = crypto.randomBytes(32).toString('base64');
+                    contentTokens.set(token, content);
+                    return token;
+                }
+                return '';
+            }).join('\n\n');
+            message.content = text;
+        }
+        if (message.role === 'system' && message.name === 'example_assistant') {
+            if (names.charName && !message.content.startsWith(`${names.charName}: `) && !names.startsWithGroupName(message.content)) {
+                message.content = `${names.charName}: ${message.content}`;
+            }
+        }
+        if (message.role === 'system' && message.name === 'example_user') {
+            if (names.userName && !message.content.startsWith(`${names.userName}: `)) {
+                message.content = `${names.userName}: ${message.content}`;
+            }
+        }
+        if (message.name && message.role !== 'system') {
+            if (!message.content.startsWith(`${message.name}: `)) {
+                message.content = `${message.name}: ${message.content}`;
+            }
+        }
+        if (message.role === 'tool' && !tools) {
+            message.role = 'user';
+        }
+        if (single) {
+            if (message.role === 'assistant') {
+                if (names.charName && !message.content.startsWith(`${names.charName}: `) && !names.startsWithGroupName(message.content)) {
+                    message.content = `${names.charName}: ${message.content}`;
+                }
+            }
+            if (message.role === 'user') {
+                if (names.userName && !message.content.startsWith(`${names.userName}: `)) {
+                    message.content = `${names.userName}: ${message.content}`;
+                }
+            }
+
+            message.role = 'user';
+            delete message.native_content_blocks;
+            delete message.native_parts;
+            delete message.responses_output_items;
+            delete message.reasoning_blocks;
+        }
+        delete message.name;
+        if (!tools) {
+            if (Array.isArray(message.tool_calls) && message.tool_calls.length > 0) {
+                delete message.native_content_blocks;
+                delete message.native_parts;
+                delete message.responses_output_items;
+            }
+            delete message.tool_calls;
+            delete message.tool_call_id;
+        }
+    });
+
+    const hasNativeReplayBlocks = (msg) => Boolean(
+        (Array.isArray(msg?.native_content_blocks) && msg.native_content_blocks.length > 0)
+        || (Array.isArray(msg?.native_parts) && msg.native_parts.length > 0)
+        || (Array.isArray(msg?.responses_output_items) && msg.responses_output_items.length > 0),
+    );
+
+    // Squash consecutive messages with the same role, refusing to merge across
+    // assistant turns carrying native replay envelopes (thinking signatures,
+    // pause_turn server tool blocks, encrypted reasoning items).
+    messages.forEach((message) => {
+        const prev = mergedMessages.length > 0 ? mergedMessages[mergedMessages.length - 1] : null;
+        if (prev
+            && prev.role === message.role
+            && message.content
+            && message.role !== 'tool'
+            && !hasNativeReplayBlocks(prev)
+            && !hasNativeReplayBlocks(message)) {
+            prev.content += '\n\n' + message.content;
+        } else {
+            mergedMessages.push(message);
+        }
+    });
+
+    // Prevent erroring out if the mergedMessages array is empty.
+    if (mergedMessages.length === 0) {
+        mergedMessages.unshift({
+            role: 'user',
+            content: PROMPT_PLACEHOLDER,
+        });
+    }
+
+    // Check for content tokens and replace them with the actual content objects
+    if (contentTokens.size > 0) {
+        mergedMessages.forEach((message) => {
+            const hasValidToken = Array.from(contentTokens.keys()).some(token => message.content.includes(token));
+
+            if (hasValidToken) {
+                const splitContent = message.content.split('\n\n');
+                const mergedContent = [];
+
+                splitContent.forEach((content) => {
+                    if (contentTokens.has(content)) {
+                        mergedContent.push(contentTokens.get(content));
+                    } else {
+                        if (mergedContent.length > 0 && mergedContent[mergedContent.length - 1].type === 'text') {
+                            mergedContent[mergedContent.length - 1].text += `\n\n${content}`;
+                        } else {
+                            mergedContent.push({ type: 'text', text: content });
+                        }
+                    }
+                });
+
+                message.content = mergedContent;
+            }
+        });
+    }
+
+    if (strict) {
+        for (let i = 0; i < mergedMessages.length; i++) {
+            // Force mid-prompt system messages to be user messages
+            if (i > 0 && mergedMessages[i].role === 'system') {
+                mergedMessages[i].role = 'user';
+            }
+        }
+        if (mergedMessages.length && placeholders) {
+            if (mergedMessages[0].role === 'system' && (mergedMessages.length === 1 || mergedMessages[1].role !== 'user')) {
+                mergedMessages.splice(1, 0, { role: 'user', content: PROMPT_PLACEHOLDER });
+            } else if (mergedMessages[0].role !== 'system' && mergedMessages[0].role !== 'user') {
+                mergedMessages.unshift({ role: 'user', content: PROMPT_PLACEHOLDER });
+            }
+        }
+        return mergeMessages(mergedMessages, names, { strict: false, placeholders, single: false, tools });
+    }
+
+    return mergedMessages;
+}
+
+/**
+ * Convert a prompt from the ChatML objects to the format used by Text Completion API.
+ * @param {object[]} messages Array of messages
+ * @returns {string} Prompt for Text Completion API
+ */
+export function convertTextCompletionPrompt(messages) {
+    if (typeof messages === 'string') {
+        return messages;
+    }
+
+    const messageStrings = [];
+    messages.forEach(m => {
+        if (m.role === 'system' && m.name === undefined) {
+            messageStrings.push('System: ' + m.content);
+        } else if (m.role === 'system' && m.name !== undefined) {
+            messageStrings.push(m.name + ': ' + m.content);
+        } else {
+            messageStrings.push(m.role + ': ' + m.content);
+        }
+    });
+    return messageStrings.join('\n') + '\nassistant:';
+}
+
+/**
+ * Append cache_control object to a Claude messages at depth. Directly modifies the messages array.
+ * @param {any[]} messages Messages to modify
+ * @param {number} cachingAtDepth Depth at which caching is supposed to occur
+ * @param {string} ttl TTL value
+ */
+export function cachingAtDepthForClaude(messages, cachingAtDepth, ttl) {
+    let passedThePrefill = false;
+    let depth = 0;
+    let previousRoleName = '';
+
+    for (let i = messages.length - 1; i >= 0; i--) {
+        if (!passedThePrefill && messages[i].role === 'assistant') {
+            continue;
+        }
+
+        passedThePrefill = true;
+
+        if (messages[i].role !== previousRoleName) {
+            if (depth === cachingAtDepth || depth === cachingAtDepth + 2) {
+                const content = messages[i].content;
+                content[content.length - 1].cache_control = { type: 'ephemeral', ttl: ttl };
+            }
+
+            if (depth === cachingAtDepth + 2) {
+                break;
+            }
+
+            depth += 1;
+            previousRoleName = messages[i].role;
+        }
+    }
+}
+
+/**
+ * Append cache_control headers to an OpenRouter request at depth. Directly modifies the
+ * messages array.
+ * @param {object[]} messages Array of messages
+ * @param {number} cachingAtDepth Depth at which caching is supposed to occur
+ * @param {string} ttl TTL value
+ */
+export function cachingAtDepthForOpenRouterClaude(messages, cachingAtDepth, ttl) {
+    //caching the prefill is a terrible idea in general
+    let passedThePrefill = false;
+    //depth here is the number of message role switches
+    let depth = 0;
+    let previousRoleName = '';
+    for (let i = messages.length - 1; i >= 0; i--) {
+        if (!passedThePrefill && messages[i].role === 'assistant') {
+            continue;
+        }
+
+        passedThePrefill = true;
+
+        // Skip system messages so they don't affect depth counting or receive cache breakpoints
+        if (messages[i].role === 'system') {
+            continue;
+        }
+
+        if (messages[i].role !== previousRoleName) {
+            if (depth === cachingAtDepth || depth === cachingAtDepth + 2) {
+                const content = messages[i].content;
+                if (typeof content === 'string') {
+                    messages[i].content = [{
+                        type: 'text',
+                        text: content,
+                        cache_control: { type: 'ephemeral', ttl: ttl },
+                    }];
+                } else if (content?.length > 0) {
+                    const contentPartCount = content.length;
+                    content[contentPartCount - 1].cache_control = {
+                        type: 'ephemeral',
+                        ttl: ttl,
+                    };
+                }
+            }
+
+            if (depth === cachingAtDepth + 2) {
+                break;
+            }
+
+            depth += 1;
+            previousRoleName = messages[i].role;
+        }
+    }
+}
+
+/**
+ * Adds cache_control to the system prompt for OpenRouter requests.
+ *
+ * @param {object[]} messages Array of messages
+ * @param {string} [ttl] TTL value (optional)
+ */
+export function cachingSystemPromptForOpenRouter(messages, ttl = undefined) {
+    if (!Array.isArray(messages) || messages.length === 0) {
+        return;
+    }
+
+    // Find the first system message
+    const systemMessage = messages.find(msg => msg.role === 'system');
+    if (!systemMessage) {
+        return;
+    }
+
+    // Check if it already has cache_control (at message level)
+    if (systemMessage.cache_control) {
+        return;
+    }
+
+    const cacheControl = ttl
+        ? { type: 'ephemeral', ttl }
+        : { type: 'ephemeral' };
+
+    if (Array.isArray(systemMessage.content)) {
+        const hasExistingCacheControl = systemMessage.content.some(part => part?.cache_control);
+        if (hasExistingCacheControl) {
+            return;
+        }
+
+        for (let i = systemMessage.content.length - 1; i >= 0; i--) {
+            if (systemMessage.content[i]?.type === 'text') {
+                systemMessage.content[i].cache_control = cacheControl;
+                return;
+            }
+        }
+    } else if (typeof systemMessage.content === 'string') {
+        systemMessage.content = [
+            {
+                type: 'text',
+                text: systemMessage.content,
+                cache_control: cacheControl,
+            },
+        ];
+    }
+}
+
+/**
+ * Calculate the Claude budget tokens for a given reasoning effort.
+ * Accepts the canonical reasoning tokens (`auto`, `off`, `minimal`, `low`,
+ * `medium`, `high`, `xhigh`, `max`) plus the legacy `min` alias.
+ * Returns a string effort level for adaptive thinking (Opus 4.6+), a number for traditional thinking, or null for auto/off.
+ * @param {number} maxTokens Maximum tokens
+ * @param {string} reasoningEffort Canonical reasoning effort token
+ * @param {boolean} stream If streaming is enabled
+ * @param {boolean} isAdaptiveModel If the model supports adaptive thinking (Opus 4.6+)
+ * @returns {number|string|null} Budget tokens, effort string, or null
+ */
+export function calculateClaudeBudgetTokens(maxTokens, reasoningEffort, stream, isAdaptiveModel) {
+    // Adaptive thinking for Opus 4.6+: return effort string (like Gemini 3)
+    if (isAdaptiveModel) {
+        switch (reasoningEffort) {
+            case REASONING_EFFORT.auto:
+            case 'off':
+                return null;
+            case REASONING_EFFORT.min:
+            case 'minimal':
+            case REASONING_EFFORT.low:
+                return 'low';
+            case REASONING_EFFORT.medium:
+                return 'medium';
+            case REASONING_EFFORT.high:
+                return 'high';
+            case 'xhigh':
+                return 'xhigh';
+            case REASONING_EFFORT.max:
+                return 'max';
+        }
+        return null;
+    }
+
+    let budgetTokens = 0;
+
+    switch (reasoningEffort) {
+        case REASONING_EFFORT.auto:
+        case 'off':
+            return null;
+        case REASONING_EFFORT.min:
+        case 'minimal':
+            budgetTokens = 1024;
+            break;
+        case REASONING_EFFORT.low:
+            budgetTokens = Math.floor(maxTokens * 0.1);
+            break;
+        case REASONING_EFFORT.medium:
+            budgetTokens = Math.floor(maxTokens * 0.25);
+            break;
+        case REASONING_EFFORT.high:
+            budgetTokens = Math.floor(maxTokens * 0.5);
+            break;
+        case 'xhigh':
+        case REASONING_EFFORT.max:
+            budgetTokens = Math.floor(maxTokens * 0.95);
+            break;
+    }
+
+    budgetTokens = Math.max(budgetTokens, 1024);
+
+    if (!stream) {
+        budgetTokens = Math.min(budgetTokens, 21333);
+    }
+
+    return budgetTokens;
+}
+
+/**
+ * Calculate the Google budget tokens for a given reasoning effort.
+ * @param {number} maxTokens Maximum tokens
+ * @param {string} reasoningEffort Reasoning effort
+ * @param {string} model Model name
+ * @returns {number|string|null} Budget tokens
+ */
+export function calculateGoogleBudgetTokens(maxTokens, reasoningEffort, model) {
+    function getFlashBudget() {
+        let budgetTokens = 0;
+
+        switch (reasoningEffort) {
+            case REASONING_EFFORT.auto:
+                return null;
+            case REASONING_EFFORT.min:
+            case 'minimal':
+                return 0;
+            case REASONING_EFFORT.low:
+                budgetTokens = Math.floor(maxTokens * 0.1);
+                break;
+            case REASONING_EFFORT.medium:
+                budgetTokens = Math.floor(maxTokens * 0.25);
+                break;
+            case REASONING_EFFORT.high:
+                budgetTokens = Math.floor(maxTokens * 0.5);
+                break;
+            case REASONING_EFFORT.max:
+            case 'xhigh':
+                budgetTokens = maxTokens;
+                break;
+        }
+
+        budgetTokens = Math.min(budgetTokens, 24576);
+
+        return budgetTokens;
+    }
+
+    function getFlashLiteBudget() {
+        let budgetTokens = 0;
+
+        switch (reasoningEffort) {
+            case REASONING_EFFORT.auto:
+                return null;
+            case REASONING_EFFORT.min:
+            case 'minimal':
+                return 0;
+            case REASONING_EFFORT.low:
+                budgetTokens = Math.floor(maxTokens * 0.1);
+                break;
+            case REASONING_EFFORT.medium:
+                budgetTokens = Math.floor(maxTokens * 0.25);
+                break;
+            case REASONING_EFFORT.high:
+                budgetTokens = Math.floor(maxTokens * 0.5);
+                break;
+            case REASONING_EFFORT.max:
+            case 'xhigh':
+                budgetTokens = maxTokens;
+                break;
+        }
+
+        budgetTokens = Math.max(Math.min(budgetTokens, 24576), 512);
+
+        return budgetTokens;
+    }
+
+    function getProBudget() {
+        let budgetTokens = 0;
+
+        switch (reasoningEffort) {
+            case REASONING_EFFORT.auto:
+                return null;
+            case REASONING_EFFORT.min:
+            case 'minimal':
+                budgetTokens = 128;
+                break;
+            case REASONING_EFFORT.low:
+                budgetTokens = Math.floor(maxTokens * 0.1);
+                break;
+            case REASONING_EFFORT.medium:
+                budgetTokens = Math.floor(maxTokens * 0.25);
+                break;
+            case REASONING_EFFORT.high:
+                budgetTokens = Math.floor(maxTokens * 0.5);
+                break;
+            case REASONING_EFFORT.max:
+            case 'xhigh':
+                budgetTokens = maxTokens;
+                break;
+        }
+
+        budgetTokens = Math.max(Math.min(budgetTokens, 32768), 128);
+
+        return budgetTokens;
+    }
+
+    function getGemini3FlashBudget() {
+        // https://ai.google.dev/gemini-api/docs/models/gemini-3.7-flash
+        // Gemini 4 (Argon) drops `minimal` like Gemini 3.7 Flash and the Pro tier.
+        const noMinimalThinking = /gemini-3\.7-flash/.test(model) || /gemini-4/.test(model);
+        switch (reasoningEffort) {
+            case REASONING_EFFORT.auto:
+                return null;
+            case REASONING_EFFORT.min:
+            case 'minimal':
+                return noMinimalThinking ? 'low' : 'minimal';
+            case REASONING_EFFORT.low:
+                return 'low';
+            case REASONING_EFFORT.medium:
+                return 'medium';
+            case REASONING_EFFORT.high:
+                return 'high';
+            case REASONING_EFFORT.max:
+            case 'xhigh':
+                return 'high';
+        }
+
+        return null;
+    }
+
+    function getGemini3ProBudget() {
+        // Gemini 3.0 Pro only has low/high; 3.1+ adds medium.
+        const supportsMedium = /gemini-3\.[1-9]\d*-pro/.test(model);
+        switch (reasoningEffort) {
+            case REASONING_EFFORT.auto:
+                return null;
+            case REASONING_EFFORT.min:
+            case 'minimal':
+                return 'low';
+            case REASONING_EFFORT.low:
+                return 'low';
+            case REASONING_EFFORT.medium:
+                return supportsMedium ? 'medium' : 'low';
+            case REASONING_EFFORT.high:
+                return 'high';
+            case REASONING_EFFORT.max:
+            case 'xhigh':
+                return 'high';
+        }
+
+        return null;
+    }
+
+    function getNanoBananaBudget() {
+        // https://ai.google.dev/gemini-api/docs/image-generation (verified 2026-11-25)
+        // Nano Banana 2.1 accepts thinkingLevel: minimal | medium | high.
+        switch (reasoningEffort) {
+            case REASONING_EFFORT.auto:
+                return null;
+            case REASONING_EFFORT.min:
+            case 'minimal':
+            case REASONING_EFFORT.low:
+                return 'minimal';
+            case REASONING_EFFORT.medium:
+                return 'medium';
+            case REASONING_EFFORT.high:
+            case REASONING_EFFORT.max:
+            case 'xhigh':
+                return 'high';
+        }
+        return null;
+    }
+
+    if (/nano-banana/i.test(model)) {
+        return getNanoBananaBudget();
+    }
+
+    if (/gemini-3[.\d]*-pro/.test(model)) {
+        return getGemini3ProBudget();
+    }
+
+    if (/gemini-3[.\d]*-flash/.test(model) || /gemini-4/.test(model)) {
+        return getGemini3FlashBudget();
+    }
+
+    if (/flash-lite/.test(model)) {
+        return getFlashLiteBudget();
+    }
+
+    if (/flash/.test(model)) {
+        return getFlashBudget();
+    }
+
+    if (/pro/.test(model)) {
+        return getProBudget();
+    }
+
+    return null;
+}
+
+/**
+ * Embed media content in OpenRouter messages (OpenAI-compatible).
+ * @param {object[]} messages Array of messages
+ * @param {object} options Options for embedding
+ * @param {boolean} [options.audio] Enable audio embedding (default: true)
+ * @param {boolean} [options.video] Enable video embedding (default: true)
+ * @returns {void}
+ */
+export function embedOpenRouterMedia(messages, { audio = true, video = true } = { audio: true, video: true }) {
+    if (!Array.isArray(messages)) {
+        return;
+    }
+
+    for (const message of messages) {
+        if (!Array.isArray(message.content)) {
+            continue;
+        }
+
+        for (const contentPart of message.content) {
+            if (video && contentPart?.type === 'video_url' && contentPart.video_url?.url?.startsWith('data:')) {
+                contentPart.type = 'video_url';
+            }
+
+            if (audio && contentPart?.type === 'audio_url' && contentPart.audio_url?.url?.startsWith('data:')) {
+                const formatMap = {
+                    'audio/mpeg': 'mp3',
+                    'audio/wav': 'wav',
+                };
+
+                const [header, base64Data] = contentPart.audio_url.url.split(',');
+                const mimeType = header.match(/data:([^;]+)/)?.[1] || 'audio/mpeg';
+
+                contentPart.type = 'input_audio';
+                contentPart.input_audio = {
+                    format: formatMap[mimeType] || 'mp3',
+                    data: base64Data,
+                };
+
+                delete contentPart.audio_url;
+            }
+        }
+    }
+}
+
+/**
+ * Ensures every assistant message in an outbound DeepSeek payload carries a
+ * `reasoning_content` field. DeepSeek's `/beta` chat endpoint rejects any
+ * assistant message missing this field with "思考内容没回传" / "reasoning
+ * content required" errors — this covers the Chat Prefix Completion prefix
+ * message, prior assistant turns in a tool call transcript, and any earlier
+ * plain-content assistant turn while thinking mode is on. Widening the
+ * seed to every assistant message avoids narrow gating that has historically
+ * missed one of these branches.
+ *
+ * Rule:
+ *   - Only touch `role === 'assistant'` messages.
+ *   - Never overwrite an existing string `reasoning_content` (empty or not).
+ *   - If an ST/Luker-internal `reasoning` field is present (orchestrator
+ *     agents, real chat replays, etc.), promote it to `reasoning_content`
+ *     verbatim and delete `reasoning` (not part of the DeepSeek schema).
+ *   - Otherwise seed with a single space — the minimum non-empty payload
+ *     that satisfies DeepSeek's schema without adding meaningful tokens.
+ *
+ * @param {object[]} messages Array of messages
+ * @returns {void}
+ */
+export function ensureDeepSeekReasoningContent(messages) {
+    if (!Array.isArray(messages)) {
+        return;
+    }
+
+    for (const message of messages) {
+        if (!message || message.role !== 'assistant') {
+            continue;
+        }
+
+        if (typeof message.reasoning_content === 'string') {
+            continue;
+        }
+
+        if (typeof message.reasoning === 'string' && message.reasoning.length > 0) {
+            message.reasoning_content = message.reasoning;
+            delete message.reasoning;
+            continue;
+        }
+
+        message.reasoning_content = ' ';
+    }
+}
+
+/**
+ * Renames the assistant `reasoning` field to `reasoning_content` on every assistant message.
+ * For providers that expect Preserved Thinking to be echoed on the `reasoning_content` field
+ * (e.g. Moonshot Kimi K2.6 with thinking.keep="all", K2.7-code, K3). Kimi requires the
+ * previous turns' reasoning_content to be preserved verbatim in the `messages` array or the
+ * model loses reasoning context. Applies to ALL assistant messages regardless of tool_calls
+ * presence — plain-text assistant turns also carry reasoning that must be echoed.
+ * @param {object[]} messages Array of messages
+ * @returns {void}
+ */
+export function renameAssistantReasoningToReasoningContent(messages) {
+    if (!Array.isArray(messages)) {
+        return;
+    }
+
+    for (const message of messages) {
+        if (!message || message.role !== 'assistant') continue;
+        if ('reasoning_content' in message) continue;
+        if (typeof message.reasoning !== 'string' || message.reasoning.length === 0) continue;
+        message.reasoning_content = message.reasoning;
+        delete message.reasoning;
+    }
+}
+
+/**
+ * Converts reasoning signatures to OpenRouter format.
+ * @param {object[]} messages Array of messages
+ * @param {string} model Model name
+ * @return {void}
+ */
+export function addOpenRouterSignatures(messages, model) {
+    const getFormatForModel = () => {
+        if (/google\/gemini/.test(model)) {
+            return 'google-gemini-v1';
+        }
+        if (/anthropic\/claude/.test(model)) {
+            return 'anthropic-claude-v1';
+        }
+        if (/openai\/gpt/.test(model)) {
+            return 'openai-responses-v1';
+        }
+        if (/x-ai\/grok/.test(model)) {
+            return 'xai-responses-v1';
+        }
+        return 'unknown';
+    };
+
+    if (!Array.isArray(messages)) {
+        return;
+    }
+
+    for (const message of messages) {
+        // OpenRouter's opaque encrypted-signature contract preserves the full multi-block
+        // ordering only via reasoning_details. When the response we're replaying already
+        // carries reasoning_details (populated by client-side streaming/non-streaming
+        // extract), pass it through verbatim so multi-thinking-block Claude/GPT/Grok
+        // routes don't collapse to a single signature.
+        if (Array.isArray(message.reasoning_details) && message.reasoning_details.length > 0) {
+            if (typeof message.signature === 'string') {
+                delete message.signature;
+            }
+            if (Array.isArray(message.tool_calls)) {
+                message.tool_calls.forEach((toolCall) => {
+                    if (typeof toolCall.signature === 'string') {
+                        delete toolCall.signature;
+                    }
+                });
+            }
+            continue;
+        }
+
+        const details = [];
+        const addDetail = (data, id) => {
+            if (typeof data !== 'string' || data.length === 0) {
+                return;
+            }
+            const detail = {
+                index: details.length,
+                id: id || `signature-${details.length}`,
+                type: 'reasoning.encrypted',
+                data: data,
+                format: getFormatForModel(),
+            };
+            details.push(detail);
+        };
+        if (typeof message.signature === 'string') {
+            if (enableThoughtSignatures) {
+                addDetail(message.signature);
+            }
+            delete message.signature;
+        }
+        if (Array.isArray(message.tool_calls)) {
+            message.tool_calls.forEach((toolCall) => {
+                if (typeof toolCall.signature === 'string') {
+                    addDetail(toolCall.signature, toolCall.id);
+                    delete toolCall.signature;
+                }
+            });
+        }
+        if (details.length > 0) {
+            message.reasoning_details = details;
+        }
+    }
+}

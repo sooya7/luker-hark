@@ -1,0 +1,8 @@
+node_modules/
+data/
+config/
+config.yaml
+backups/
+dist/
+secrets.json
+*.log

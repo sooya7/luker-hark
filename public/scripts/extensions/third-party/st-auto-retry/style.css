@@ -1,0 +1,86 @@
+.auto-retry .inline-drawer-content > label:not(.checkbox_label) {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-top: 6px;
+}
+
+.auto-retry .inline-drawer-content > label.checkbox_label {
+    margin-top: 4px;
+}
+
+.auto-retry .auto-retry-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 6px 10px;
+    margin: 6px 0 2px;
+}
+
+.auto-retry .auto-retry-grid label {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 0.9em;
+}
+
+.auto-retry .auto-retry-hint {
+    display: block;
+    opacity: 0.7;
+    margin: 2px 0 6px;
+}
+
+.auto-retry .auto-retry-advanced {
+    margin-top: 8px;
+}
+
+.auto-retry .auto-retry-endpoints {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+}
+
+.auto-retry .auto-retry-reset {
+    margin-top: 8px;
+    width: fit-content;
+}
+
+.auto-retry .auto-retry-status {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 10px;
+    font-size: 0.9em;
+}
+
+.auto-retry .auto-retry-status .menu_button {
+    flex-shrink: 0;
+    white-space: nowrap;
+    margin: 0;
+}
+
+.auto-retry .auto-retry-log {
+    max-height: 180px;
+    overflow-y: auto;
+    font-family: monospace;
+    font-size: 0.8em;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 5px;
+    padding: 4px 6px;
+    margin-top: 4px;
+}
+
+.auto-retry .auto-retry-log-row {
+    padding: 1px 0;
+    word-break: break-all;
+}
+
+.auto-retry .auto-retry-log-row.is-retry { color: #e8a33d; }
+.auto-retry .auto-retry-log-row.is-wait { color: #7fb2e5; }
+.auto-retry .auto-retry-log-row.is-fail { color: #e06c6c; }
+.auto-retry .auto-retry-log-row.is-ok { color: #6cc070; }
+.auto-retry .auto-retry-log-empty { opacity: 0.6; }
+
+#toast-container .toast-message {
+    white-space: pre-line;
+}

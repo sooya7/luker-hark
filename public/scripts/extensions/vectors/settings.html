@@ -1,0 +1,334 @@
+<div class="vectors_settings">
+    <div class="inline-drawer">
+        <div class="inline-drawer-toggle inline-drawer-header">
+            <b data-i18n="Vector Storage">Vector Storage</b>
+            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+        </div>
+        <div class="inline-drawer-content">
+            <div class="flex-container flexFlowColumn">
+                <label data-i18n="Embedding Profile">Embedding Profile</label>
+                <select id="vectors_embedding_profile" class="text_pole flex1"></select>
+                <small data-i18n="Manage profiles in the Connection Profile panel (Embedding tab) under API Connections.">
+                    Manage profiles in the Connection Profile panel (Embedding tab) under API Connections.
+                </small>
+            </div>
+
+            <div class="flex-container marginTopBot5">
+                <div class="flex-container flex1 flexFlowColumn" title="How many last messages will be matched for relevance.">
+                    <label for="vectors_query">
+                        <small data-i18n="Query messages">Query messages</small>
+                    </label>
+                    <input type="number" id="vectors_query" class="text_pole" min="1" max="99" />
+                </div>
+                <div class="flex-container flex1 flexFlowColumn" title="Cut-off score for relevance. Helps to filter out irrelevant data.">
+                    <label for="vectors_score_threshold">
+                        <small data-i18n="Score threshold">Score threshold</small>
+                    </label>
+                    <input type="number" id="vectors_score_threshold" class="text_pole" min="0" max="1" step="0.05" />
+                </div>
+                <div class="flex-container flex1 flexFlowColumn" title="Prioritize chunking on the preferred delimiter.">
+                    <label for="vectors_force_chunk_delimiter">
+                        <small data-i18n="Chunk boundary">Chunk boundary</small>
+                    </label>
+                    <textarea id="vectors_force_chunk_delimiter" class="text_pole" rows="1" placeholder="(None)"></textarea>
+                </div>
+            </div>
+
+            <div class="flex-container">
+                <label class="checkbox_label expander" for="vectors_include_wi" title="Query results can activate World Info entries.">
+                    <input id="vectors_include_wi" type="checkbox" class="checkbox">
+                    <span data-i18n="Include in World Info Scanning">Include in World Info Scanning</span>
+                </label>
+            </div>
+
+            <hr>
+
+            <h4 data-i18n="Rerank settings">
+                Rerank settings
+            </h4>
+
+            <label class="checkbox_label" for="vectors_rerank_enabled" title="Enable reranking of vector search results for better relevance. Retrieves more candidates and uses a reranking model to select the most relevant ones.">
+                <input id="vectors_rerank_enabled" type="checkbox" class="checkbox">
+                <span data-i18n="Enable Rerank">Enable Rerank</span>
+            </label>
+
+            <div id="vectors_rerank_settings" class="marginTopBot5">
+                <div class="flex-container flexFlowColumn">
+                    <label data-i18n="Rerank Profile">Rerank Profile</label>
+                    <select id="vectors_rerank_profile" class="text_pole flex1"></select>
+                </div>
+            </div>
+
+            <hr>
+
+            <h4 data-i18n="World Info settings">
+                World Info settings
+            </h4>
+
+            <label class="checkbox_label" for="vectors_enabled_world_info" title="Enable activation of World Info entries based on vector similarity.">
+                <input id="vectors_enabled_world_info" type="checkbox" class="checkbox">
+                <span data-i18n="Enable for World Info">Enable for World Info</span>
+            </label>
+
+            <div id="vectors_world_info_settings" class="marginTopBot5">
+                <div class="flex-container">
+                    <label for="vectors_enabled_for_all" class="checkbox_label">
+                        <input id="vectors_enabled_for_all" type="checkbox" />
+                        <span data-i18n="Enabled for all entries">Enabled for all entries</span>
+                    </label>
+                </div>
+                <div class="flex-container">
+                    <div class="flex1">
+                        <!--  Vacant for future use -->
+                    </div>
+                    <div class="flex1" title="Maximum number of entries to be activated">
+                        <label for="vectors_max_entries" >
+                            <small data-i18n="Max Entries">Max Entries</small>
+                        </label>
+                        <input id="vectors_max_entries" type="number" class="text_pole widthUnset" min="1" max="9999" />
+                    </div>
+                    <div class="flex1">
+                        <!--  Vacant for future use -->
+                    </div>
+                </div>
+            </div>
+
+            <h4 data-i18n="File vectorization settings">
+                File vectorization settings
+            </h4>
+
+            <label class="checkbox_label" for="vectors_enabled_files">
+                <input id="vectors_enabled_files" type="checkbox" class="checkbox">
+                <span data-i18n="Enable for files">Enable for files</span>
+            </label>
+
+            <div id="vectors_files_settings" class="marginTopBot5">
+                <label class="checkbox_label" for="vectors_only_custom_boundary" title="Create a chunk for every custom Chunk boundary detected in the file text. Don't chunk on default boundaries.">
+                    <input id="vectors_only_custom_boundary" type="checkbox" class="checkbox">
+                    <span data-i18n="Only chunk on custom boundary">
+                        Only chunk on custom boundary
+                    </span>
+                </label>
+                <label class="checkbox_label" for="vectors_translate_files" title="This can help with retrieval accuracy if using embedding models that are trained on English data. Uses the selected API from Chat Translation extension settings.">
+                    <input id="vectors_translate_files" type="checkbox" class="checkbox">
+                    <span data-i18n="Translate files into English before processing">
+                        Translate files into English before processing
+                    </span>
+                    <i class="fa-solid fa-flask" title="Experimental feature"></i>
+                </label>
+                <div class="flex justifyCenter" title="These settings apply to files attached directly to messages.">
+                    <span data-i18n="Message attachments">Message attachments</span>
+                </div>
+                <div class="flex-container">
+                    <div class="flex1" title="Only files past this size will be vectorized.">
+                        <label for="vectors_size_threshold">
+                            <small data-i18n="Size threshold (KB)">Size threshold (KB)</small>
+                        </label>
+                        <input id="vectors_size_threshold" type="number" class="text_pole" min="1" max="99999" />
+                    </div>
+                    <div class="flex1" title="Chunk size for file splitting.">
+                        <label for="vectors_chunk_size">
+                            <small data-i18n="Chunk size (chars)">Chunk size (chars)</small>
+                        </label>
+                        <input id="vectors_chunk_size" type="number" class="text_pole" min="1" max="99999" />
+                    </div>
+                    <div class="flex1" title="The overlap between adjacent chunks in % from chunk size. The overlap text is trimmed to sentence boundaries. 0 = disabled.">
+                        <label for="vectors_overlap_percent">
+                            <small data-i18n="Chunk overlap (%)">Chunk overlap (%)</small>
+                        </label>
+                        <input id="vectors_overlap_percent" type="number" class="text_pole" min="0" max="99" step="1" />
+                    </div>
+                    <div class="flex1" title="How many chunks to retrieve when querying.">
+                        <label for="vectors_chunk_count">
+                            <small data-i18n="Retrieve chunks">Retrieve chunks</small>
+                        </label>
+                        <input id="vectors_chunk_count" type="number" class="text_pole" min="1" max="99999" />
+                    </div>
+                </div>
+                <div class="flex justifyCenter" title="These settings apply to files stored in the Data Bank.">
+                    <span data-i18n="Data Bank files">Data Bank files</span>
+                </div>
+                <div class="flex-container">
+                    <div class="flex1" title="Only files past this size will be vectorized.">
+                        <label for="vectors_size_threshold_db">
+                            <small data-i18n="Size threshold (KB)">Size threshold (KB)</small>
+                        </label>
+                        <input id="vectors_size_threshold_db" type="number" class="text_pole" min="1" max="99999" />
+                    </div>
+                    <div class="flex1" title="Chunk size for file splitting.">
+                        <label for="vectors_chunk_size_db">
+                            <small data-i18n="Chunk size (chars)">Chunk size (chars)</small>
+                        </label>
+                        <input id="vectors_chunk_size_db" type="number" class="text_pole" min="1" max="99999" />
+                    </div>
+                    <div class="flex1" title="The overlap between adjacent chunks in % from chunk size. The overlap text is trimmed to sentence boundaries. 0 = disabled.">
+                        <label for="vectors_overlap_percent_db">
+                            <small data-i18n="Chunk overlap (%)">Chunk overlap (%)</small>
+                        </label>
+                        <input id="vectors_overlap_percent_db" type="number" class="text_pole" min="0" max="99" step="1" />
+                    </div>
+                    <div class="flex1" title="How many chunks to retrieve when querying.">
+                        <label for="vectors_chunk_count_db">
+                            <small data-i18n="Retrieve chunks">Retrieve chunks</small>
+                        </label>
+                        <input id="vectors_chunk_count_db" type="number" class="text_pole" min="1" max="99999" />
+                    </div>
+                </div>
+                <div class="flex-container flexFlowColumn">
+                    <label for="vectors_file_template_db">
+                        <span data-i18n="Injection Template">Injection Template</span>
+                    </label>
+                    <textarea id="vectors_file_template_db" class="margin0 text_pole textarea_compact" rows="3" placeholder="Use &lcub;&lcub;text&rcub;&rcub; macro to specify the position of retrieved text."></textarea>
+                    <label for="vectors_file_position_db" data-i18n="Injection Position">Injection Position</label>
+                    <div class="radio_group">
+                        <label>
+                            <input type="radio" name="vectors_file_position_db" value="2" />
+                            <span data-i18n="Before Main Prompt / Story String">Before Main Prompt / Story String</span>
+                        </label>
+                        <!--Keep these as 0 and 1 to interface with the setExtensionPrompt function-->
+                        <label>
+                            <input type="radio" name="vectors_file_position_db" value="0" />
+                            <span data-i18n="After Main Prompt / Story String">After Main Prompt / Story String</span>
+                        </label>
+                        <label for="vectors_file_depth_db" title="How many messages before the current end of the chat." data-i18n="[title]How many messages before the current end of the chat.">
+                            <input type="radio" name="vectors_file_position_db" value="1" />
+                            <span data-i18n="In-chat @ Depth">In-chat @ Depth</span>
+                            <input id="vectors_file_depth_db" class="text_pole widthUnset" type="number" min="0" max="9999" />
+                            <span>as</span>
+                            <select id="vectors_file_depth_role_db"  class="text_pole widthNatural">
+                                <option value="0" data-i18n="System">System</option>
+                                <option value="1" data-i18n="User">User</option>
+                                <option value="2" data-i18n="Assistant">Assistant</option>
+                            </select>
+                        </label>
+                    </div>
+                </div>
+                <div class="flex-container">
+                    <div id="vectors_files_vectorize_all" class="menu_button menu_button_icon" title="Vectorize all files in the Data Bank and current chat.">
+                        <span data-i18n="Vectorize All">Vectorize All</span>
+                    </div>
+                    <div id="vectors_files_purge" class="menu_button menu_button_icon" title="Purge all file vectors in the Data Bank and current chat.">
+                        <span data-i18n="Purge Vectors">Purge Vectors</span>
+                    </div>
+                </div>
+            </div>
+
+            <hr>
+
+            <h4 data-i18n="Chat vectorization settings">
+                Chat vectorization settings
+            </h4>
+            <label class="checkbox_label" for="vectors_enabled_chats">
+                <input id="vectors_enabled_chats" type="checkbox" class="checkbox">
+                <span data-i18n="Enabled for chat messages">Enabled for chat messages</span>
+            </label>
+
+            <hr>
+
+            <div id="vectors_chats_settings">
+                <label class="checkbox_label expander" for="vectors_keep_hidden" title="Keep hidden (system) messages in the vector index and include them in query results.">
+                    <input id="vectors_keep_hidden" type="checkbox" class="checkbox">
+                    <span data-i18n="Include hidden messages">Include hidden messages</span>
+                </label>
+                <div id="vectors_advanced_settings">
+                    <label for="vectors_template" data-i18n="Injection Template">
+                        Injection Template
+                    </label>
+                    <textarea id="vectors_template" class="text_pole textarea_compact" rows="3" placeholder="Use &lcub;&lcub;text&rcub;&rcub; macro to specify the position of retrieved text."></textarea>
+                    <label for="vectors_position" data-i18n="Injection Position">Injection Position</label>
+                    <div class="radio_group">
+                        <label>
+                            <input type="radio" name="vectors_position" value="2" />
+                            <span data-i18n="Before Main Prompt / Story String">Before Main Prompt / Story String</span>
+                        </label>
+                        <!--Keep these as 0 and 1 to interface with the setExtensionPrompt function-->
+                        <label>
+                            <input type="radio" name="vectors_position" value="0" />
+                            <span data-i18n="After Main Prompt / Story String">After Main Prompt / Story String</span>
+                        </label>
+                        <label for="vectors_depth" title="How many messages before the current end of the chat." data-i18n="[title]How many messages before the current end of the chat.">
+                            <input type="radio" name="vectors_position" value="1" />
+                            <span data-i18n="In-chat @ Depth">In-chat @ Depth </span>
+                            <input id="vectors_depth" class="text_pole widthUnset" type="number" min="0" max="9999" />
+                        </label>
+                    </div>
+                    <div class="flex-container">
+                        <div class="flex1" title="Can increase the retrieval quality for the cost of processing. 0 = disabled.">
+                            <label for="vectors_message_chunk_size">
+                                <small data-i18n="Chunk size (chars)">Chunk size (chars)</small>
+                            </label>
+                            <input id="vectors_message_chunk_size" type="number" class="text_pole widthUnset" min="0" max="9999" />
+                        </div>
+                        <div class="flex1" title="Prevents last N messages from being placed out of order.">
+                            <label for="vectors_protect">
+                                <small data-i18n="Retain#">Retain#</small>
+                            </label>
+                            <input type="number" id="vectors_protect" class="text_pole widthUnset" min="1" max="9999" />
+                        </div>
+                        <div class="flex1" title="How many past messages to insert as memories.">
+                            <label for="vectors_insert">
+                                <small data-i18n="Insert#">Insert#</small>
+                            </label>
+                            <input type="number" id="vectors_insert" class="text_pole widthUnset" min="1" max="9999" />
+                        </div>
+                    </div>
+                    <hr class="m-b-1">
+                    <div class="flex-container flexFlowColumn">
+                        <div class="flex-container alignitemscenter justifyCenter">
+                            <i class="fa-solid fa-flask" title="Summarization for vectors is an experimental feature that may improve vectors or may worsen them. Use at your own discretion."></i>
+                            <span data-i18n="Vector Summarization">Vector Summarization</span>
+                        </div>
+                        <label class="checkbox_label expander" for="vectors_summarize" title="Summarize chat messages before generating embeddings.">
+                            <input id="vectors_summarize" type="checkbox" class="checkbox">
+                            <span data-i18n="Summarize chat messages for vector generation">Summarize chat messages for vector generation</span>
+                        </label>
+
+                        <label class="checkbox_label expander" for="vectors_summarize_user" title="Summarize sent chat messages before generating embeddings.">
+                            <input id="vectors_summarize_user" type="checkbox" class="checkbox">
+                            <span data-i18n="Summarize chat messages when sending">Summarize chat messages when sending</span>
+                        </label>
+
+                        <label for="vectors_summary_source" title="Summarize with:">Summarize with:</label>
+                        <select id="vectors_summary_source" class="text_pole">
+                            <option value="main" data-i18n="Main API">Main API</option>
+                            <option value="webllm" data-i18n="WebLLM Extension">WebLLM Extension</option>
+                        </select>
+
+                        <div class="flex-container alignItemsBaseline">
+                            <label for="vectors_summary_prompt" data-i18n="Summary Prompt">Summary Prompt</label>
+                            <button type="button" id="vectors_summary_prompt_restore" class="menu_button" data-i18n="Reset to default">Reset to default</button>
+                        </div>
+                        <textarea id="vectors_summary_prompt" class="text_pole textarea_compact" rows="6" placeholder="This prompt will be sent to AI to request the summary generation."></textarea>
+
+                        <label for="vectors_summary_retries" title="Number of attempts per message before aborting vectorization.">
+                            <span data-i18n="Summarization retries per message">Summarization retries per message</span>
+                        </label>
+                        <input id="vectors_summary_retries" type="number" class="text_pole widthUnset" min="1" max="10" step="1" />
+
+                        <label for="vectors_summary_threshold" title="Messages shorter than this (in characters) are embedded as-is without summarization. Set to 0 to always summarize.">
+                            <span data-i18n="Summarization min length (chars)">Summarization min length (chars)</span>
+                        </label>
+                        <input id="vectors_summary_threshold" type="number" class="text_pole widthUnset" min="0" step="1" />
+                    </div>
+                </div>
+                <div class="flex-container">
+                    <div id="vectors_vectorize_all" class="menu_button menu_button_icon" data-i18n="Vectorize All">
+                        Vectorize All
+                    </div>
+                    <div id="vectors_purge" class="menu_button menu_button_icon" data-i18n="Purge Vectors">
+                        Purge Vectors
+                    </div>
+                    <div id="vectors_view_stats" class="menu_button menu_button_icon" data-i18n="View Stats">
+                        View Stats
+                    </div>
+                </div>
+                <div id="vectorize_progress" style="display: none;">
+                    <small>
+                        Processed <span id="vectorize_progress_percent">0</span>% of messages.
+                        ETA: <span id="vectorize_progress_eta">...</span> seconds.
+                    </small>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

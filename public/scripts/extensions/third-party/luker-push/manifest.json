@@ -1,0 +1,11 @@
+{
+    "display_name": "锁屏通知 (Luker Push)",
+    "loading_order": 50,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "Hark",
+    "version": "1.0.0",
+    "auto_update": false
+}

@@ -1,0 +1,12 @@
+{
+    "display_name": "Auto Retry & RPM Limit",
+    "loading_order": 5,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "sooya7",
+    "version": "1.0.0",
+    "homePage": "https://github.com/sooya7/st-auto-retry",
+    "auto_update": false
+}

@@ -1,0 +1,125 @@
+/* 格式守卫：回复下面的提示条 + 设置面板。颜色跟着酒馆主题走。 */
+.lkfg-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 6px 0 2px;
+    padding: 6px 8px;
+    border: 1px solid var(--SmartThemeBorderColor, #555);
+    border-left: 3px solid var(--SmartThemeQuoteColor, #e0a030);
+    border-radius: 6px;
+    font-size: 0.85em;
+    line-height: 1.4;
+}
+.lkfg-note[data-state="done"] { border-left-color: #4caf50; }
+.lkfg-note[data-state="failed"] { border-left-color: #e05050; }
+.lkfg-note[data-state="working"] { opacity: 0.75; }
+.lkfg-note-text {
+    flex: 1 1 12em;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.lkfg-btn.menu_button {
+    width: auto;
+    min-width: 2.4em;
+    min-height: 30px;
+    margin: 0;
+    padding: 2px 10px;
+    font-size: 0.95em;
+    white-space: nowrap;
+}
+.lkfg-btn.lkfg-quiet { opacity: 0.7; }
+
+#lkfg_settings .lkfg-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+#lkfg_settings .lkfg-actions .menu_button { width: auto; margin: 0; }
+.lkfg-stat {
+    display: block;
+    margin-top: 6px;
+    line-height: 1.5;
+    opacity: 0.75;
+}
+
+.lkfg-panel { text-align: left; }
+.lkfg-panel h3 { margin: 0 0 6px; }
+.lkfg-hint {
+    margin-bottom: 8px;
+    font-size: 0.85em;
+    line-height: 1.5;
+    opacity: 0.8;
+}
+.lkfg-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 0;
+    border-top: 1px solid var(--SmartThemeBorderColor, #555);
+}
+.lkfg-row.lkfg-child { padding-left: 18px; }
+.lkfg-row.lkfg-body { opacity: 0.85; }
+.lkfg-row-head {
+    flex: 1 1 14em;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.lkfg-tag {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.lkfg-info {
+    opacity: 0.7;
+    overflow-wrap: anywhere;
+}
+.lkfg-row-tools {
+    flex: 1 1 14em;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.lkfg-row-tools select.lkfg-mode {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+}
+.lkfg-arrow.menu_button { padding: 2px 8px; }
+.lkfg-more { margin-top: 10px; }
+.lkfg-more > summary {
+    cursor: pointer;
+    padding: 6px 0;
+    font-weight: 600;
+}
+.lkfg-empty {
+    padding: 10px 0;
+    opacity: 0.8;
+}
+.lkfg-add {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin-top: 10px;
+}
+.lkfg-add input { flex: 1 1 auto; margin: 0; }
+
+#lkfg_settings .lkfg-sub {
+    display: block;
+    margin: 2px 0 8px;
+    font-size: 0.85em;
+    line-height: 1.5;
+    opacity: 0.75;
+}
+#lkfg_settings textarea#lkfg_prompt {
+    width: 100%;
+    min-height: 8em;
+    box-sizing: border-box;
+    resize: vertical;
+    font-size: 0.9em;
+    line-height: 1.5;
+}

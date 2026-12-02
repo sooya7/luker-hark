@@ -1,0 +1,337 @@
+/* 世界日历：晴空毛玻璃卡片风，跟随系统深浅色 */
+#wcal_ball, #wcal_modal {
+    --wc-bg: rgba(250, 253, 255, .94);
+    --wc-bg-solid: #ffffff;
+    --wc-bg-elev: rgba(240, 246, 255, .72);
+    --wc-bg2: rgba(226, 236, 250, .7);
+    --wc-hero: linear-gradient(135deg, #e1f0ff 0%, #ebe9ff 52%, #dff8f5 100%);
+    --wc-hero-bd: rgba(99, 132, 230, .18);
+    --wc-fg: #132035;
+    --wc-mut: #64748b;
+    --wc-bd: rgba(59, 102, 165, .12);
+    --wc-bd-strong: rgba(59, 102, 165, .22);
+    --wc-acc: #4f7cff;
+    --wc-acc-grad: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%);
+    --wc-acc-soft: rgba(79, 124, 255, .13);
+    --wc-acc-fg: #315be0;
+    --wc-dot-on: #10b981;
+    --wc-dot-off: #94a3b8;
+    --wc-period: #ffe1e7; --wc-period-fg: #be2b4b;
+    --wc-fertile: #d7f5e4; --wc-fertile-fg: #147340;
+    --wc-ovu: #10b981;
+    --wc-due: #ede0ff; --wc-due-fg: #6d3cc2;
+    --wc-custom: #d9eeff; --wc-custom-fg: #1d64ad;
+    --wc-fest: #e0483e;
+    --wc-shadow: 0 22px 60px rgba(23, 52, 105, .24), 0 4px 14px rgba(23, 52, 105, .10);
+    color-scheme: light;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+}
+@media (prefers-color-scheme: dark) {
+    #wcal_ball, #wcal_modal {
+        --wc-bg: rgba(22, 27, 38, .94);
+        --wc-bg-solid: #1b2130;
+        --wc-bg-elev: rgba(33, 41, 58, .75);
+        --wc-bg2: rgba(45, 55, 76, .75);
+        --wc-hero: linear-gradient(135deg, #1b2b48 0%, #242347 52%, #14323b 100%);
+        --wc-hero-bd: rgba(129, 161, 255, .18);
+        --wc-fg: #edf2ff;
+        --wc-mut: #94a3b8;
+        --wc-bd: rgba(148, 175, 224, .13);
+        --wc-bd-strong: rgba(148, 175, 224, .24);
+        --wc-acc: #7295ff;
+        --wc-acc-grad: linear-gradient(135deg, #4f85ff 0%, #8174ff 100%);
+        --wc-acc-soft: rgba(114, 149, 255, .2);
+        --wc-acc-fg: #a6beff;
+        --wc-dot-on: #34d399;
+        --wc-dot-off: #64748b;
+        --wc-period: #572534; --wc-period-fg: #fda4af;
+        --wc-fertile: #194534; --wc-fertile-fg: #6ee7b7;
+        --wc-ovu: #34d399;
+        --wc-due: #3d2861; --wc-due-fg: #d8b4fe;
+        --wc-custom: #1a3a5c; --wc-custom-fg: #93c5fd;
+        --wc-fest: #f87171;
+        --wc-shadow: 0 24px 64px rgba(0, 0, 0, .6), 0 4px 16px rgba(0, 0, 0, .35);
+        color-scheme: dark;
+    }
+}
+
+/* 悬浮胶囊 */
+#wcal_ball {
+    position: fixed; z-index: 9500; min-width: 66px; max-width: 126px; padding: 7px 12px; border-radius: 18px;
+    background: var(--wc-hero); color: var(--wc-fg);
+    border: 1px solid var(--wc-bd-strong);
+    box-shadow: 0 8px 24px rgba(59, 130, 246, .20), 0 2px 6px rgba(15, 23, 42, .08), inset 0 1px 0 rgba(255, 255, 255, .55);
+    backdrop-filter: blur(16px) saturate(160%); -webkit-backdrop-filter: blur(16px) saturate(160%);
+    font-size: 12px; line-height: 1.25; text-align: left; cursor: pointer;
+    user-select: none; -webkit-user-select: none;
+    touch-action: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+    text-shadow: none !important;
+    transition: transform .15s ease, opacity .18s ease, box-shadow .18s ease;
+}
+#wcal_ball * { text-shadow: none !important; pointer-events: none; }
+#wcal_ball:active { transform: scale(.94); }
+#wcal_ball.wcal-off { opacity: .76; filter: saturate(.55); }
+#wcal_ball .wcal-ball-top { display: flex; align-items: center; gap: 5px; }
+#wcal_ball .wcal-ball-dot {
+    width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+    background: var(--wc-dot-on); box-shadow: 0 0 0 2.5px rgba(16, 185, 129, .22);
+}
+#wcal_ball.wcal-off .wcal-ball-dot { background: var(--wc-dot-off); box-shadow: none; }
+#wcal_ball .wcal-ball-l1 { font-weight: 700; font-size: 12px; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#wcal_ball .wcal-ball-l2 { color: var(--wc-mut); font-size: 10.5px; margin-top: 2px; padding-left: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 弹窗容器 */
+@keyframes wcal-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes wcal-up { from { opacity: 0; transform: translateY(22px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+#wcal_modal {
+    position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; height: 100dvh; height: var(--doc-height, 100dvh);
+    z-index: 9501; display: flex; align-items: center; justify-content: center; box-sizing: border-box;
+    padding-top: env(safe-area-inset-top);
+}
+#wcal_modal * { box-sizing: border-box; text-shadow: none !important; }
+#wcal_modal .wcal-backdrop {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(15, 28, 52, .42);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    animation: wcal-fade .18s ease;
+}
+#wcal_modal .wcal-panel {
+    position: relative; width: min(500px, 94vw); max-height: 86%; display: flex; flex-direction: column;
+    background: var(--wc-bg); color: var(--wc-fg);
+    border: 1px solid var(--wc-bd-strong); border-radius: 24px; overflow: hidden;
+    backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%);
+    font-size: 14px; line-height: 1.45; box-shadow: var(--wc-shadow);
+    margin-bottom: env(safe-area-inset-bottom);
+    animation: wcal-up .22s cubic-bezier(.22, 1, .36, 1);
+}
+
+/* 基础控件 */
+#wcal_modal button, #wcal_modal input, #wcal_modal select, #wcal_modal textarea { font: inherit; color: var(--wc-fg); }
+#wcal_modal button {
+    background: var(--wc-bg2); border: 1px solid transparent; border-radius: 10px;
+    padding: 6px 11px; margin: 0; font-size: 12.5px; font-weight: 600; line-height: 1.3; cursor: pointer;
+    transition: background .15s ease, transform .1s ease, opacity .15s ease;
+}
+#wcal_modal button:active { transform: scale(.95); }
+#wcal_modal button.primary {
+    background: var(--wc-acc-grad); color: #fff; border-color: transparent;
+    box-shadow: 0 4px 14px rgba(79, 124, 255, .32);
+}
+#wcal_modal input[type=checkbox] { accent-color: var(--wc-acc); }
+#wcal_modal input:not([type=checkbox]), #wcal_modal select, #wcal_modal textarea {
+    width: 100%; background: var(--wc-bg-solid); border: 1px solid var(--wc-bd-strong); border-radius: 12px;
+    padding: 9px 11px; font-size: 15px; outline: none; transition: border-color .15s, box-shadow .15s;
+}
+#wcal_modal input:not([type=checkbox]):focus, #wcal_modal select:focus, #wcal_modal textarea:focus {
+    border-color: var(--wc-acc); box-shadow: 0 0 0 3px var(--wc-acc-soft);
+}
+#wcal_modal .muted { color: var(--wc-mut); font-size: 12px; }
+
+/* 顶部晴空渐变概览头 */
+.wcal-hero {
+    background: var(--wc-hero);
+    border-bottom: 1px solid var(--wc-hero-bd);
+    padding: 12px 16px 12px;
+    flex-shrink: 0;
+}
+.wcal-hero-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.wcal-hero-actions { display: flex; align-items: center; gap: 6px; }
+#wcal_modal .wcal-edit-btn {
+    background: rgba(255, 255, 255, .72); color: var(--wc-acc-fg);
+    border: 1px solid var(--wc-bd); border-radius: 999px;
+    padding: 5px 11px; font-size: 12px; font-weight: 600;
+}
+@media (prefers-color-scheme: dark) {
+    #wcal_modal .wcal-edit-btn { background: rgba(255, 255, 255, .10); }
+}
+#wcal_modal .wcal-x {
+    width: 28px; height: 28px; padding: 0; border-radius: 999px; border: 1px solid var(--wc-bd);
+    background: rgba(255, 255, 255, .65); color: var(--wc-mut); font-size: 13px;
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+@media (prefers-color-scheme: dark) {
+    #wcal_modal .wcal-x { background: rgba(255, 255, 255, .09); }
+}
+.wcal-big { font-size: 22px; font-weight: 800; letter-spacing: -.025em; line-height: 1.2; color: var(--wc-fg); }
+.wcal-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.wcal-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+    background: rgba(255, 255, 255, .72); color: var(--wc-fg);
+    border: 1px solid var(--wc-bd);
+}
+@media (prefers-color-scheme: dark) {
+    .wcal-chip { background: rgba(255, 255, 255, .10); }
+}
+.wcal-chip.is-hint { font-weight: 500; color: var(--wc-mut); background: transparent; border-style: dashed; }
+
+/* iOS 滑动开关 */
+.wcal-switch { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--wc-fg); cursor: pointer; user-select: none; }
+.wcal-switch input[type=checkbox] {
+    appearance: none; -webkit-appearance: none; position: relative;
+    width: 36px; height: 21px; margin: 0; border-radius: 999px !important;
+    background: rgba(100, 116, 139, .34); border: none !important; cursor: pointer;
+    transition: background .18s ease; flex-shrink: 0;
+}
+.wcal-switch input[type=checkbox]::after {
+    content: ''; position: absolute; top: 2px; left: 2px; width: 17px; height: 17px;
+    border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .25);
+    transition: transform .18s cubic-bezier(.22, 1, .36, 1);
+}
+.wcal-switch input[type=checkbox]:checked { background: var(--wc-acc); }
+.wcal-switch input[type=checkbox]:checked::after { transform: translateX(15px); }
+
+/* 分段导航 */
+.wcal-tabs {
+    display: flex; gap: 3px; margin: 10px 14px 8px; padding: 3px;
+    background: var(--wc-bg2); border-radius: 13px; flex-shrink: 0;
+}
+#wcal_modal .wcal-tabs button {
+    flex: 1; white-space: nowrap; background: transparent; border: none;
+    color: var(--wc-mut); padding: 7px 4px; border-radius: 10px; font-size: 13px; font-weight: 600;
+}
+#wcal_modal .wcal-tabs button.on {
+    background: var(--wc-bg-solid); color: var(--wc-acc-fg);
+    box-shadow: 0 2px 8px rgba(30, 58, 138, .12);
+}
+
+/* 主体滚动区 */
+.wcal-body { overflow-y: auto; padding: 4px 14px 18px; -webkit-overflow-scrolling: touch; flex: 1; }
+.wcal-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+
+/* 月历导航与无框留白网格 */
+.wcal-nav { display: flex; align-items: center; gap: 5px; margin: 2px 0 10px; }
+#wcal_modal .wcal-nav button {
+    width: 30px; height: 30px; padding: 0; border-radius: 999px;
+    background: var(--wc-bg-elev); border: 1px solid var(--wc-bd); color: var(--wc-fg);
+    display: inline-flex; align-items: center; justify-content: center; font-size: 14px;
+}
+#wcal_modal .wcal-nav button[data-act="today"] {
+    width: auto; padding: 0 12px; font-size: 12px; font-weight: 700;
+    background: var(--wc-acc-soft); color: var(--wc-acc-fg); border-color: transparent;
+}
+.wcal-ym { flex: 1; text-align: center; font-weight: 800; font-size: 15.5px; letter-spacing: -.015em; }
+.wcal-grid { display: grid; grid-template-columns: repeat(var(--cols, 7), 1fr); gap: 3px; }
+.wcal-grid.head { margin-bottom: 4px; }
+.wcal-grid.head div { text-align: center; color: var(--wc-mut); font-size: 11px; font-weight: 700; padding: 3px 0; }
+.wcal-cell {
+    position: relative; min-height: 44px; border-radius: 12px;
+    background: transparent; padding: 5px 2px 4px; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; overflow: hidden;
+    transition: background .14s ease, transform .1s ease;
+}
+.wcal-cell:active { transform: scale(.92); background: var(--wc-bg-elev); }
+.wcal-cell.empty { cursor: default; pointer-events: none; }
+.wcal-cell .n { font-size: 13.5px; font-weight: 600; line-height: 1.2; }
+.wcal-cell .fn { font-size: 9px; color: var(--wc-fest); font-weight: 600; line-height: 1.15; margin-top: 1px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.wcal-cell .dots { display: flex; gap: 3px; margin-top: auto; padding-top: 2px; }
+.wcal-cell.sel { background: var(--wc-acc-soft); color: var(--wc-acc-fg); box-shadow: inset 0 0 0 1.5px var(--wc-acc); }
+.wcal-cell.today {
+    background: var(--wc-acc-grad); color: #fff !important;
+    box-shadow: 0 4px 12px rgba(79, 124, 255, .36);
+}
+.wcal-cell.today .fn { color: rgba(255, 255, 255, .92); }
+.wcal-cell.today .dot { box-shadow: 0 0 0 1px rgba(255, 255, 255, .6); }
+.wcal-cell.today.sel { box-shadow: 0 4px 14px rgba(79, 124, 255, .45), inset 0 0 0 2px rgba(255, 255, 255, .85); }
+.wcal-cell.mk-period, .lg.mk-period { background: var(--wc-period); color: var(--wc-period-fg); }
+.wcal-cell.mk-fertile, .lg.mk-fertile { background: var(--wc-fertile); color: var(--wc-fertile-fg); }
+.wcal-cell.mk-ovu { background: var(--wc-fertile); color: var(--wc-fertile-fg); box-shadow: inset 0 0 0 1.5px var(--wc-ovu); }
+.lg.mk-ovu { background: var(--wc-ovu); }
+.wcal-cell.mk-custom, .lg.mk-custom { background: var(--wc-custom); color: var(--wc-custom-fg); }
+.wcal-cell.mk-due, .lg.mk-due { background: var(--wc-due); color: var(--wc-due-fg); }
+.wcal-cell.mk-due::after { content: '👶'; position: absolute; top: 1px; right: 2px; font-size: 9px; }
+
+.dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; }
+.dot.d-ev { background: #3b82f6; } .dot.d-promise { background: #f59e0b; } .dot.d-bday { background: #ec4899; } .dot.d-diary { background: var(--wc-mut); }
+.wcal-legend {
+    display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; color: var(--wc-mut);
+    margin: 8px 0 6px; padding: 6px 10px; background: var(--wc-bg-elev); border-radius: 10px;
+}
+.wcal-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.lg { display: inline-block; width: 8px; height: 8px; border-radius: 3px; }
+
+/* 当日卡片与列表 */
+.wcal-day {
+    margin-top: 10px; padding: 13px; background: var(--wc-bg-solid);
+    border: 1px solid var(--wc-bd); border-radius: 16px;
+    box-shadow: 0 4px 16px rgba(30, 58, 138, .06);
+}
+.wcal-day-h { font-weight: 700; font-size: 14.5px; margin-bottom: 8px; display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.wcal-day-h a { cursor: pointer; color: var(--wc-acc-fg); text-decoration: none; }
+.wcal-fest {
+    display: inline-flex; align-items: center; gap: 4px; color: var(--wc-fest); font-size: 12px; font-weight: 700;
+    background: rgba(224, 72, 62, .11); padding: 3px 9px; border-radius: 999px; margin: 0 0 8px;
+}
+.wcal-ts {
+    font-size: 12.5px; margin: 4px 0 8px; padding: 8px 10px;
+    background: var(--wc-bg-elev); border-radius: 11px; border: 1px solid var(--wc-bd);
+}
+.wcal-ts div + div { margin-top: 4px; }
+.wcal-sec { font-weight: 700; font-size: 11.5px; color: var(--wc-mut); margin: 12px 0 6px; letter-spacing: .03em; }
+.wcal-list { list-style: none; margin: 0; padding: 0; }
+.wcal-item {
+    display: flex; gap: 8px; align-items: flex-start; padding: 10px 11px; margin-bottom: 7px;
+    background: var(--wc-bg-solid); border: 1px solid var(--wc-bd); border-radius: 13px;
+}
+.wcal-day .wcal-item { background: var(--wc-bg-elev); }
+.wcal-item.done b { text-decoration: line-through; opacity: .55; }
+.wcal-it-main { flex: 1; min-width: 0; word-break: break-word; font-size: 13.5px; }
+.wcal-it-act { display: flex; gap: 4px; flex-shrink: 0; }
+#wcal_modal .wcal-it-act button { padding: 4px 8px; font-size: 11.5px; border-radius: 8px; }
+.wcal-item .left {
+    display: inline-block; font-size: 11px; font-weight: 700; color: var(--wc-acc-fg);
+    background: var(--wc-acc-soft); padding: 1px 7px; border-radius: 999px; margin-right: 5px;
+}
+.tag {
+    display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 6px;
+    background: var(--wc-bg2); color: var(--wc-fg); border: 1px solid var(--wc-bd); margin-right: 5px;
+}
+.tag.k-promise, .tag.k-deadline { background: rgba(245, 158, 11, .15); border-color: rgba(245, 158, 11, .3); color: #d97706; }
+.tag.k-birthday, .tag.k-anniversary { background: rgba(236, 72, 153, .15); border-color: rgba(236, 72, 153, .3); color: #db2777; }
+.tag.k-period { background: var(--wc-period); border-color: transparent; color: var(--wc-period-fg); }
+.tag.k-pregnancy { background: var(--wc-due); border-color: transparent; color: var(--wc-due-fg); }
+.tag.k-custom { background: var(--wc-custom); border-color: transparent; color: var(--wc-custom-fg); }
+.tag.k-fest { background: rgba(224, 72, 62, .13); border-color: transparent; color: var(--wc-fest); }
+.wcal-day .wcal-row { margin: 10px 0 0; }
+.wcal-day .wcal-row button { flex: 1; background: var(--wc-bg-elev); border: 1px solid var(--wc-bd); color: var(--wc-fg); padding: 7px 6px; border-radius: 10px; font-size: 12px; }
+
+.wcal-dline { padding: 3px 0; font-size: 13px; line-height: 1.55; }
+.wcal-dblock { padding: 11px 13px; margin-bottom: 8px; background: var(--wc-bg-solid); border: 1px solid var(--wc-bd); border-radius: 14px; }
+
+/* 表单与底部浮层 */
+.wcal-form label { display: block; margin: 10px 0; font-size: 12.5px; font-weight: 600; color: var(--wc-mut); }
+.wcal-form label input:not([type=checkbox]), .wcal-form label select, .wcal-form label textarea { margin-top: 5px; color: var(--wc-fg); }
+.wcal-form[data-type="gregorian"] .only-custom, .wcal-form[data-type="custom"] .only-greg { display: none; }
+.wcal-sheet {
+    position: absolute; inset: 0; background: rgba(15, 28, 52, .42);
+    backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+    display: flex; align-items: flex-end; z-index: 5;
+}
+.wcal-sheet[hidden] { display: none; }
+.wcal-sheet-in {
+    background: var(--wc-bg-solid); width: 100%; max-height: 86%; overflow-y: auto;
+    padding: 14px 16px calc(18px + env(safe-area-inset-bottom));
+    border-radius: 22px 22px 0 0; box-shadow: 0 -10px 36px rgba(15, 23, 42, .24);
+    animation: wcal-up .18s ease;
+}
+.wcal-sheet-in::before {
+    content: ''; display: block; width: 36px; height: 4px; border-radius: 999px;
+    background: var(--wc-bd-strong); margin: 0 auto 10px;
+}
+.wcal-sheet-in .wcal-row { margin-top: 14px; }
+.wcal-sheet-in .wcal-row button { flex: 1; padding: 10px 12px; font-size: 14px; font-weight: 700; border-radius: 12px; }
+
+/* 手机端底部大圆角抽屉 */
+@media (max-width: 480px) {
+    #wcal_modal { align-items: flex-end; }
+    #wcal_modal .wcal-panel {
+        width: 100%; border-radius: 24px 24px 0 0; border-bottom: none;
+        max-height: 87%; margin-bottom: 0; padding-bottom: env(safe-area-inset-bottom);
+    }
+    .wcal-hero::before {
+        content: ''; display: block; width: 38px; height: 4px; border-radius: 999px;
+        background: rgba(100, 116, 139, .32); margin: -4px auto 10px;
+    }
+    .wcal-cell { min-height: 42px; }
+}

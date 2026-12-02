@@ -1,0 +1,35 @@
+#rightSendForm > #st-body-start-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    order: 1;
+    width: var(--bottomFormBlockSize, 40px);
+    min-width: 32px;
+    height: var(--bottomFormBlockSize, 40px);
+    min-height: 32px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--SmartThemeBodyColor, inherit);
+    opacity: 0.75;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+#rightSendForm > #st-body-start-button:hover,
+#rightSendForm > #st-body-start-button:focus-visible {
+    opacity: 1;
+    background: var(--SmartThemeChatTintColor, rgba(128, 128, 128, 0.15));
+}
+
+#rightSendForm > #st-body-start-button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -3px;
+}
+
+#st-body-start-button svg {
+    pointer-events: none;
+}

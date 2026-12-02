@@ -1,0 +1,43 @@
+/* Logs viewer (user.js openLogsViewer) */
+.userBackupManager .backupActionRow {
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.userBackupManager .backupRestoreModeLabel {
+    margin-left: 10px;
+}
+
+.userBackupManager .logSourceLabel,
+.userBackupManager .logFilterLabel {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    writing-mode: horizontal-tb;
+    text-orientation: mixed;
+}
+
+.userBackupManager .logSourceLabel > span,
+.userBackupManager .logFilterLabel > span {
+    white-space: nowrap;
+    writing-mode: horizontal-tb;
+    text-orientation: mixed;
+}
+
+.userBackupManager .logSourceLabel .serverLogsSource {
+    min-width: 8em;
+}
+
+.userBackupManager .logFilterLabel .text_pole {
+    min-width: 10em;
+}
+
+.userBackupManager .logFilterLabel .serverLogsLimit {
+    min-width: 7em;
+    width: 7em;
+}
+
+.userBackupManager .backupActionRow .menu_button {
+    width: auto;
+}

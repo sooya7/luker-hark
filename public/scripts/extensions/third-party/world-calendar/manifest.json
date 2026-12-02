@@ -1,0 +1,12 @@
+{
+    "display_name": "世界日历 (World Calendar)",
+    "loading_order": 60,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "Hark",
+    "version": "1.0.0",
+    "generate_interceptor": "worldCalendarInterceptor",
+    "auto_update": false
+}

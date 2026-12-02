@@ -1,0 +1,11 @@
+{
+    "display_name": "回到正文开头",
+    "loading_order": 100,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "iulze",
+    "version": "1.0.1",
+    "homePage": "https://github.com/sooya7/st-body-start"
+}

@@ -1,0 +1,150 @@
+<div class="wide100p">
+    <div class="flex-container alignItemsBaseline">
+        <h3 class="margin0">
+            <span data-i18n="Connection Profile">Connection Profile</span>
+            <a href="https://docs.sillytavern.app/usage/core-concepts/connection-profiles" target="_blank" class="notes-link">
+                <span class="fa-solid fa-circle-question note-link-span"></span>
+            </a>
+        </h3>
+        <i id="connection_profile_spinner" class="fa-solid fa-spinner fa-spin hidden"></i>
+    </div>
+    <div class="connection_profile_mode_tabs">
+        <button type="button" class="connection_profile_mode_tab active" data-mode="chat">
+            <span data-i18n="Chat">Chat</span>
+        </button>
+        <button type="button" class="connection_profile_mode_tab" data-mode="embed">
+            <span data-i18n="Embedding">Embedding</span>
+        </button>
+        <button type="button" class="connection_profile_mode_tab" data-mode="rerank">
+            <span data-i18n="Rerank">Rerank</span>
+        </button>
+    </div>
+    <div class="connection_profile_tab_panel" data-mode="chat">
+        <div class="connection_profile_toolbar">
+            <div class="connection_profile_picker">
+                <select class="text_pole flex1" id="connection_profiles"></select>
+            </div>
+            <div class="connection_profile_actions">
+                <i id="view_connection_profile" class="menu_button fa-solid fa-info-circle" title="View connection profile details" data-i18n="[title]View connection profile details"></i>
+                <i id="create_connection_profile" class="menu_button fa-solid fa-file-circle-plus" title="Create a new connection profile" data-i18n="[title]Create a new connection profile"></i>
+                <i id="update_connection_profile" class="menu_button fa-solid fa-save" title="Update a connection profile" data-i18n="[title]Update a connection profile"></i>
+                <i id="edit_connection_profile" class="menu_button fa-solid fa-pencil" title="Edit a connection profile" data-i18n="[title]Edit a connection profile"></i>
+                <i id="reload_connection_profile" class="menu_button fa-solid fa-recycle" title="Reload a connection profile" data-i18n="[title]Reload a connection profile"></i>
+                <i id="delete_connection_profile" class="menu_button fa-solid fa-trash-can" title="Delete a connection profile" data-i18n="[title]Delete a connection profile"></i>
+            </div>
+        </div>
+        <div class="inline-drawer wide100p marginTop10">
+            <div class="inline-drawer-toggle inline-drawer-header">
+                <b data-i18n="Advanced">Advanced</b>
+                <div class="fa-solid fa-circle-chevron-down inline-drawer-icon down"></div>
+            </div>
+            <div class="inline-drawer-content">
+                <label class="checkbox_label">
+                    <input id="connection_profile_function_calling_plain_text" type="checkbox" />
+                    <span data-i18n="Plain-text Function Calling">Plain-text Function Calling</span>
+                </label>
+                <div id="connection_profile_function_calling_plain_text_error_retry_block" class="range-block">
+                    <label for="connection_profile_function_calling_plain_text_error_retry" class="checkbox_label widthFreeExpand">
+                        <input id="connection_profile_function_calling_plain_text_error_retry" type="checkbox" />
+                        <span data-i18n="Retry malformed plain-text tool calls">Retry malformed plain-text tool calls</span>
+                    </label>
+                </div>
+                <div id="connection_profile_function_calling_plain_text_retry_attempts_block" class="flex-container alignItemsCenter gap10 marginTop10">
+                    <label for="connection_profile_function_calling_plain_text_error_retry_max_attempts" data-i18n="Plain-text retry attempts">Plain-text retry attempts</label>
+                    <input id="connection_profile_function_calling_plain_text_error_retry_max_attempts" class="text_pole widthUnset" type="number" min="1" step="1" value="3" />
+                </div>
+                <div id="connection_profile_rpm_limit_block" class="flex-container alignItemsCenter gap10 marginTop10">
+                    <label for="connection_profile_rpm_limit" data-i18n="Requests per minute (0 = unlimited)">Requests per minute (0 = unlimited)</label>
+                    <input id="connection_profile_rpm_limit" class="text_pole widthUnset" type="number" min="0" step="1" value="0" />
+                </div>
+                <div id="connection_profile_max_request_retries_block" class="flex-container alignItemsCenter gap10 marginTop10">
+                    <label for="connection_profile_max_request_retries" data-i18n="Max request retries">Max request retries</label>
+                    <input id="connection_profile_max_request_retries" class="text_pole widthUnset" type="number" min="0" step="1" value="0" />
+                </div>
+                <div id="connection_profile_retry_status_whitelist_block" class="flex-container alignItemsCenter gap10 marginTop10">
+                    <label for="connection_profile_retry_status_whitelist" data-i18n="Retry status whitelist">Retry status whitelist</label>
+                    <input id="connection_profile_retry_status_whitelist" class="text_pole flex1" type="text" placeholder="429, 500-599" />
+                </div>
+                <div id="connection_profile_request_timeout_block" class="flex-container alignItemsCenter gap10 marginTop10">
+                    <label for="connection_profile_request_timeout" data-i18n="Request timeout (seconds, 0 = disabled)">Request timeout (seconds, 0 = disabled)</label>
+                    <input id="connection_profile_request_timeout" class="text_pole widthUnset" type="number" min="0" step="1" value="0" />
+                </div>
+                <div id="connection_profile_network_proxy_block" class="flex-container alignItemsCenter gap10 marginTop10">
+                    <label for="connection_profile_network_proxy" data-i18n="Network Proxy">Network Proxy</label>
+                    <input id="connection_profile_network_proxy" class="text_pole flex1" type="text" placeholder="http://127.0.0.1:7890" />
+                </div>
+                <div id="connection_profile_auto_continue_truncated_block" class="marginTop10">
+                    <label class="checkbox_label" for="connection_profile_auto_continue_on_truncated">
+                        <input id="connection_profile_auto_continue_on_truncated" type="checkbox" />
+                        <span data-i18n="Auto-continue when the response is truncated">Auto-continue when the response is truncated</span>
+                    </label>
+                    <div id="connection_profile_auto_continue_truncated_max_attempts_block" class="flex-container alignItemsCenter gap10 marginTop5">
+                        <label for="connection_profile_auto_continue_on_truncated_max_attempts" data-i18n="Max auto-continue attempts">Max auto-continue attempts</label>
+                        <input id="connection_profile_auto_continue_on_truncated_max_attempts" class="text_pole widthUnset" type="number" min="1" step="1" value="3" />
+                    </div>
+                </div>
+                <div id="connection_profile_claude_cache_block" class="marginTop10" data-source="claude,openrouter">
+                    <h4 class="margin0" data-i18n="Claude Prompt Caching">Claude Prompt Caching</h4>
+                    <label class="checkbox_label marginTop5">
+                        <input id="connection_profile_claude_enable_system_prompt_cache" type="checkbox" />
+                        <span data-i18n="Cache system prompt">Cache system prompt</span>
+                    </label>
+                    <label class="checkbox_label">
+                        <input id="connection_profile_claude_extended_ttl" type="checkbox" />
+                        <span data-i18n="Use 1h cache TTL (instead of 5m)">Use 1h cache TTL (instead of 5m)</span>
+                    </label>
+                    <div class="flex-container alignItemsCenter gap10 marginTop5">
+                        <label for="connection_profile_claude_caching_at_depth" data-i18n="Cache message history at depth (-1 to disable)">Cache message history at depth (-1 to disable)</label>
+                        <input id="connection_profile_claude_caching_at_depth" class="text_pole widthUnset" type="number" min="-1" step="1" value="-1" />
+                    </div>
+                </div>
+                <div id="connection_profile_gemini_cache_block" class="marginTop10" data-source="openrouter">
+                    <h4 class="margin0" data-i18n="OpenRouter Gemini Prompt Caching">OpenRouter Gemini Prompt Caching</h4>
+                    <label class="checkbox_label marginTop5">
+                        <input id="connection_profile_gemini_enable_system_prompt_cache" type="checkbox" />
+                        <span data-i18n="Cache system prompt">Cache system prompt</span>
+                    </label>
+                    <label class="checkbox_label marginTop5">
+                        <input id="connection_profile_gemini_enable_history_cache" type="checkbox" />
+                        <span data-i18n="Cache stable chat history">Cache stable chat history</span>
+                    </label>
+                    <div class="flex-container alignItemsCenter marginTop5">
+                        <label for="connection_profile_gemini_cache_keep_recent_turns" data-i18n="Keep recent turns uncached">Keep recent turns uncached</label>
+                        <input id="connection_profile_gemini_cache_keep_recent_turns" class="text_pole widthUnset" type="number" min="1" step="1" value="2" required />
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="connection_profile_details_content" class="hidden"></div>
+    </div>
+    <div class="connection_profile_tab_panel" data-mode="embed" hidden>
+        <div class="connection_profile_toolbar">
+            <div class="connection_profile_picker">
+                <select class="text_pole flex1" id="connection_profiles_embed"></select>
+            </div>
+            <div class="connection_profile_actions">
+                <i id="create_embedding_profile" class="menu_button fa-solid fa-file-circle-plus" title="Create a new embedding profile" data-i18n="[title]Create a new embedding profile"></i>
+                <i id="delete_embedding_profile" class="menu_button fa-solid fa-trash-can" title="Delete embedding profile" data-i18n="[title]Delete embedding profile"></i>
+            </div>
+        </div>
+        <div id="connection_profile_embed_editor" class="connection_profile_inline_editor"></div>
+        <small data-i18n="Embedding profiles are used by Vector Storage and Memory Graph for text embeddings. They are not active chat connections.">
+            Embedding profiles are used by Vector Storage and Memory Graph for text embeddings. They are not active chat connections.
+        </small>
+    </div>
+    <div class="connection_profile_tab_panel" data-mode="rerank" hidden>
+        <div class="connection_profile_toolbar">
+            <div class="connection_profile_picker">
+                <select class="text_pole flex1" id="connection_profiles_rerank"></select>
+            </div>
+            <div class="connection_profile_actions">
+                <i id="create_rerank_profile" class="menu_button fa-solid fa-file-circle-plus" title="Create a new rerank profile" data-i18n="[title]Create a new rerank profile"></i>
+                <i id="delete_rerank_profile" class="menu_button fa-solid fa-trash-can" title="Delete rerank profile" data-i18n="[title]Delete rerank profile"></i>
+            </div>
+        </div>
+        <div id="connection_profile_rerank_editor" class="connection_profile_inline_editor"></div>
+        <small data-i18n="Rerank profiles are used to re-score candidates after vector retrieval. They are not active chat connections.">
+            Rerank profiles are used to re-score candidates after vector retrieval. They are not active chat connections.
+        </small>
+    </div>
+</div>

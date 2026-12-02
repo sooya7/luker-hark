@@ -1,0 +1,33 @@
+{
+  "status": "passed",
+  "checks": [
+    "Load: [voice]/[video] tags become inline buttons (voice text stays visible), [image] still works; protocol/client modules not loaded; no API calls or media timers",
+    "No key: clicking asks for the key in settings and sends nothing",
+    "Speech tab is settings only (no generate button/player); edits call saveSettingsDebounced and persist",
+    "Voice: one click → one request with rendered text; WAV uploaded with CSRF, src written into the original tag (markdown *…* kept), player replaces the button",
+    "Voice automatically enters the current chat media library and survives reload",
+    "Play button streams the stored file from /user/files, decodes, and resets after it ends",
+    "Two identical tags in one message: only the clicked (second) tag receives the src",
+    "Voice presets: preset type names with editable voices for any provider (rename/fill/preview), default-voice dropdown lists filled types, [voice type] uses the table else the default, Fish endpoint offers one-click recommended voices without overwriting custom rows",
+    "Failure shows inline error on the button, is not retried, and leaves the message untouched",
+    "Chat switched mid-generation: file is kept but never written into the other chat",
+    "Reload: players come back from the saved chat; speech settings and key persist",
+    "Video (Runway via /proxy/): progress 0.4 → 40% on the button; every request proxied with key + version; WebM saved to /user/files and embedded and plays",
+    "Reload during a video job: task handle (no key) saved in message.extra; button offers resume; resume polls without a new POST, then clears the record",
+    "Regenerate swaps in a new file for that tag only",
+    "Switches stay capsules with a round knob even when a theme forces checkbox radius/size with !important; the tab bar and its slider are capsules",
+    "One page per feature (图片/配音/视频/媒体库): each page holds its own AI-tag toggle and folded prompt (inject, custom text, reset) without being clobbered by the same page; disabling voice leaves new tags as text while generated players still render",
+    "Image protocols: OpenAI Images and Gemini native requests; legacy mode does not resubmit on 500 but falls back on 404",
+    "Per-interface settings: fields, labels, hints and size options follow the chosen interface; each interface remembers its own address/key/model/size (relay-type ones share); NovelAI request (V4.5 body, Bearer token) and zip response decoded into an image; one-click fill for OpenAI-compatible vendors saves the old config as an API preset first; native vendors (MiniMax, Pollinations) switch labels and defaults",
+    "Workflow library (new/auto-mark/switch/delete, persisted) and 画师串 presets (new, prefix/negative applied to ComfyUI and SD WebUI); self-hosted: ComfyUI (image + video) and SD WebUI through the tavern backend (/api/sd/comfy/generate, /api/sd/generate) with CSRF; placeholders filled (incl. 中文别名); no Key needed; fields shown per service; API-format workflow checked live; video saved and embedded",
+    "390px / 320px: embedded video and the image/voice/video pages fit without horizontal overflow; the four tabs stay on one row; on mobile tapping outside the panel closes it (not when a drag-select ends outside), desktop unchanged",
+    "Deleting an audio item removes its current-chat reference, chat metadata index, and extension-owned file"
+  ],
+  "mock_requests": 26,
+  "uploads": 11,
+  "page_errors": [],
+  "browser": "147.0.7727.15",
+  "real_webm_playback": true,
+  "real_provider_verified": false,
+  "real_sillytavern_verified": false
+}
